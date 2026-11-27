@@ -1,0 +1,61 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isTeacher() {
+      return request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'minasar326@gmail.com';
+    }
+    function examData(examId) {
+      return get(/databases/$(database)/documents/exams/$(examId)).data;
+    }
+    function withinTime(examId) {
+      return request.time < resource.data.startedAt
+             + duration.value(examData(examId).durationMinutes * 60, 's');
+    }
+
+    // ---------- exams ----------
+    match /exams/{examId} {
+      allow get: if true;            // known ID only; no listing for students
+      allow list: if isTeacher();
+      allow create, update, delete: if isTeacher();
+
+      match /questions/{qid} {
+        allow get, list: if true;    // questions carry no correct answers
+        allow write: if isTeacher();
+      }
+
+      match /attempts/{deviceHash} {
+        allow get: if true;          // own attempt only (id = device fingerprint)
+        allow list: if isTeacher();
+        allow delete: if isTeacher();
+
+        // one attempt per device: create fails if the doc already exists
+        allow create: if examData(examId).isOpen == true
+          && request.resource.data.keys().hasOnly(['studentName','status','startedAt','lastSeen','answers','userAgent'])
+          && request.resource.data.status == 'in_progress'
+          && request.resource.data.startedAt == request.time
+          && request.resource.data.answers.keys().size() == 0;
+
+        allow update: if isTeacher()
+          || (resource.data.status == 'in_progress'
+              && withinTime(examId)
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['answers','status','lastSeen','violation','submittedAt'])
+              && request.resource.data.status in ['in_progress','submitted','locked']
+              && request.resource.data.studentName == resource.data.studentName
+              && request.resource.data.startedAt == resource.data.startedAt);
+      }
+    }
+
+    // ---------- answer keys: teacher only ----------
+    match /keys/{examId} {
+      allow read, write: if isTeacher();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
