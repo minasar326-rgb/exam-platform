@@ -121,7 +121,7 @@ async function start() {
   state.attemptId = data.attempt_id;
   state.questions = data.questions || [];
   state.skew = new Date(data.server_now).getTime() - Date.now();
-  state.deadline = new Date(data.expires_at).getTime() - state.skew;
+  state.deadline = new Date(data.expires_at).getTime() - state.skew - 25000; // server adds 25s grace
   state.index = 0;
   state.screen = 'exam';
   renderExam();
@@ -188,7 +188,7 @@ function renderQuestion() {
   const foot = document.getElementById('footcount');
   if (foot) foot.textContent = `${state.index + 1} / ${state.questions.length}`;
   let body = '';
-  if (q.image_url) body += `<img class="qimg" src="${esc(q.image_url)}" alt="صورة السؤال" loading="lazy">`;
+  if (q.image_url) body += `<img class="qimg" src="${esc(q.image_url)}" alt="صورة السؤال" >`;
   if (q.pdf_url) body += `<a class="btn ghost sm" href="${esc(q.pdf_url)}" target="_blank" rel="noopener">📄 افتح ملف السؤال (PDF)</a>`;
 
   if (q.type === 'mcq') {
@@ -286,11 +286,14 @@ function renderReview() {
     state.index = Number(b.dataset.i); renderExam();
   });
   document.getElementById('back').onclick = () => { state.index = state.questions.length - 1; renderExam(); };
-  document.getElementById('submit').onclick = () => {
+  document.getElementById('submit').onclick = async () => {
     const msg = unanswered ? `فاضل ${unanswered} سؤال مش مجاوب. تسلّم برضه؟` : 'متأكد إنك عايز تسلّم؟ مش هتقدر تعدّل بعد كده.';
-    if (confirm(msg)) submit('manual');
+    if (await ask(msg)) submit('manual');
   };
 }
+
+
+function ask(msg){return new Promise(res=>{const o=document.createElement('div');o.className='overlay';o.style.zIndex=200;o.style.background='rgba(15,23,42,.6)';o.innerHTML='<div class="box" style="background:#fff;color:#12212e;border-radius:18px;padding:22px;max-width:380px"><p style="color:#12212e;font-weight:700;font-size:16px;line-height:1.8">'+String(msg).replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</p><div style="display:flex;gap:8px"><button class="btn" id="aY" style="flex:1">تأكيد</button><button class="btn ghost" id="aN" style="flex:1">إلغاء</button></div></div>';document.body.appendChild(o);o.querySelector('#aY').onclick=()=>{o.remove();res(true)};o.querySelector('#aN').onclick=()=>{o.remove();res(false)};});}
 
 /* ---------- timer ---------- */
 function startTimer() {
