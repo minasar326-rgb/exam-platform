@@ -312,6 +312,10 @@ function stopTimer() { if (state.timerId) clearInterval(state.timerId); state.ti
 async function heartbeat() {
   if (state.finished || !state.attemptId) return;
   const { data } = await sb.rpc('heartbeat', { p_attempt: state.attemptId, p_device: state.device });
+  if (data && data.status === 'in_progress' && typeof data.remaining === 'number') {
+    const d = Date.now() + (data.remaining - 25) * 1000;
+    if (Math.abs(d - state.deadline) > 4000) state.deadline = d; // teacher added time or clock drift
+  }
   if (data && data.status && data.status !== 'in_progress' && !state.finished) {
     state.finished = true; disarm(); stopTimer(); blocked({ status: data.status });
   }
