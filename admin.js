@@ -121,7 +121,7 @@ async function examView(id) {
     toast(error ? error.message : 'تم الحفظ ✓', !!error);
   };
   $('#del').onclick = async () => {
-    if (!await ask('حذف الامتحان وكل نتائجه نهائيًا؟')) return;
+    if (!await ask('تحذير: حذف الامتحان هيمسح كل أسئلته وكل محاولات الطلاب ودرجاتهم نهائيًا ومفيش رجوع. متأكد؟')) return; if (!await ask('تأكيد أخير: مسح "' + ex.title + '" نهائيًا؟')) return;
     const { error } = await sb.from('exams').delete().eq('id', id);
     if (error) return toast(error.message, true); location.hash = '#/exams';
   };
@@ -217,7 +217,7 @@ async function resultsView(id) {
     <tbody>${at.map(a => { const s = ST[a.status] || [a.status, 'gray']; return `<tr style="border-top:1px solid #eef2f6">
       <td style="padding:10px;font-weight:700">${esc(a.student_name)}</td><td><span class="chip ${s[1]}">${s[0]}</span></td>
       <td>${a.score == null ? '—' : a.score + ' / ' + a.max_score}${a.needs_manual ? ' <span class="chip amber">يحتاج تصحيح</span>' : ''}</td>
-      <td class="small">${fmt(a.started_at)}</td><td class="small">${esc(a.violation || '')}</td>
+      <td class="small">${fmt(a.started_at)}</td><td class="small">${esc(a.violation || '')}${a.device_hash.includes('#archived-') ? ' <span class="chip gray">مؤرشفة (أُعطي محاولة جديدة)</span>' : ''}</td>
       <td><button class="btn sm" data-v="${a.id}">عرض</button></td></tr>`; }).join('') || '<tr><td colspan="6" class="muted center" style="padding:20px">لم يدخل أحد بعد</td></tr>'}</tbody></table></div>`;
   $('#rf').onclick = () => resultsView(id);
   $('#csv').onclick = () => {
@@ -253,9 +253,9 @@ async function attemptModal(a, qs, ex, examId) {
       ${q.type !== 'essay' ? `<div class="small muted">الصحيحة: ${corrText(q)} · ${g.correct ? '✔ صحيح' : '✘ خطأ'}</div>`
         : `<div style="margin-top:8px;display:flex;gap:8px;align-items:center"><input type="number" min="0" max="${q.points}" step="0.5" id="g-${q.id}" value="${g.points ?? ''}" placeholder="الدرجة" style="max-width:110px"><span class="muted small">من ${q.points}</span><button class="btn sm" data-g="${q.id}">حفظ الدرجة</button></div>`}</div>`; }).join('')}
     <div class="small muted" style="margin:8px 0">بدأ: ${fmt(a.started_at)} · سلّم: ${fmt(a.submitted_at)} · أحداث: ${(ev || []).length}${(ev || []).slice(-5).map(e => ` · ${esc(e.kind)}`).join('')}</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button id="rs" class="btn danger sm">السماح بمحاولة جديدة (حذف المحاولة)</button><button id="xt" class="btn ghost sm">إغلاق</button></div>`;
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button id="rs" class="btn danger sm">السماح بمحاولة جديدة (تتحفظ القديمة)</button><button id="xt" class="btn ghost sm">إغلاق</button></div>`;
   $('#xt').onclick = () => { m.classList.add('hidden'); resultsView(examId); };
-  $('#rs').onclick = async () => { if (!await ask('حذف محاولة الطالب والسماح له بالدخول مرة أخرى؟')) return; const { error } = await sb.from('attempts').delete().eq('id', a.id); if (error) return toast(error.message + ' (لا توجد صلاحية حذف)', true); m.classList.add('hidden'); resultsView(examId); };
+  $('#rs').onclick = async () => { if (!await ask('السماح للطالب بمحاولة جديدة؟ المحاولة الحالية بدرجاتها هتفضل محفوظة عندك في النتائج.')) return; const { error } = await sb.from('attempts').update({ device_hash: a.device_hash.split('#archived-')[0] + '#archived-' + a.id }).eq('id', a.id); if (error) return toast(error.message, true); m.classList.add('hidden'); resultsView(examId); };
   box.querySelectorAll('[data-g]').forEach(b => b.onclick = async () => {
     const v = parseFloat($('#g-' + b.dataset.g).value); if (isNaN(v)) return toast('اكتب الدرجة', true);
     const { data, error } = await sb.rpc('grade_essay', { p_attempt: a.id, p_question: b.dataset.g, p_points: v });
