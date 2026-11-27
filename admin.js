@@ -10,7 +10,7 @@ const base = () => location.href.replace(/admin\.html.*$/, '');
 const link = (t) => base() + 'exam.html?t=' + t;
 const fmt = (d) => d ? new Date(d).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '—';
 const toast = (m, bad) => { const t = document.createElement('div'); t.className = 'notice ' + (bad ? 'err' : 'ok'); t.style.cssText = 'position:fixed;top:70px;left:12px;right:12px;z-index:99;max-width:420px;margin:auto'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 3000); };
-const copy = async (t) => { try { await navigator.clipboard.writeText(t); toast('تم النسخ ✓'); } catch { prompt('انسخ الرابط:', t); } };
+const copy = async (t) => { try { await navigator.clipboard.writeText(t); toast('تم النسخ ✓'); } catch { toast(t); } };
 function token() { const a = new Uint8Array(12); crypto.getRandomValues(a); return Array.from(a, b => b.toString(16).padStart(2, '0')).join(''); }
 
 // ---------- auth ----------
@@ -121,7 +121,7 @@ async function examView(id) {
     toast(error ? error.message : 'تم الحفظ ✓', !!error);
   };
   $('#del').onclick = async () => {
-    if (!confirm('حذف الامتحان وكل نتائجه نهائيًا؟')) return;
+    if (!await ask('حذف الامتحان وكل نتائجه نهائيًا؟')) return;
     const { error } = await sb.from('exams').delete().eq('id', id);
     if (error) return toast(error.message, true); location.hash = '#/exams';
   };
@@ -162,7 +162,7 @@ function qModal(examId, q, count) {
     if ($('#rmi')) $('#rmi').onclick = () => { sync(); st.image_url = null; draw(); };
     if ($('#rmp')) $('#rmp').onclick = () => { sync(); st.pdf_url = null; draw(); };
     $('#cx').onclick = () => m.classList.add('hidden');
-    if ($('#dq')) $('#dq').onclick = async () => { if (!confirm('حذف السؤال؟')) return; await sb.from('questions').delete().eq('id', q.id); m.classList.add('hidden'); examView(examId); };
+    if ($('#dq')) $('#dq').onclick = async () => { if (!await ask('حذف السؤال؟')) return; await sb.from('questions').delete().eq('id', q.id); m.classList.add('hidden'); examView(examId); };
     $('#sv').onclick = save;
   };
   function sync() {
@@ -255,7 +255,7 @@ async function attemptModal(a, qs, ex, examId) {
     <div class="small muted" style="margin:8px 0">بدأ: ${fmt(a.started_at)} · سلّم: ${fmt(a.submitted_at)} · أحداث: ${(ev || []).length}${(ev || []).slice(-5).map(e => ` · ${esc(e.kind)}`).join('')}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button id="rs" class="btn danger sm">السماح بمحاولة جديدة (حذف المحاولة)</button><button id="xt" class="btn ghost sm">إغلاق</button></div>`;
   $('#xt').onclick = () => { m.classList.add('hidden'); resultsView(examId); };
-  $('#rs').onclick = async () => { if (!confirm('حذف محاولة الطالب والسماح له بالدخول مرة أخرى؟')) return; const { error } = await sb.from('attempts').delete().eq('id', a.id); if (error) return toast(error.message + ' (لا توجد صلاحية حذف)', true); m.classList.add('hidden'); resultsView(examId); };
+  $('#rs').onclick = async () => { if (!await ask('حذف محاولة الطالب والسماح له بالدخول مرة أخرى؟')) return; const { error } = await sb.from('attempts').delete().eq('id', a.id); if (error) return toast(error.message + ' (لا توجد صلاحية حذف)', true); m.classList.add('hidden'); resultsView(examId); };
   box.querySelectorAll('[data-g]').forEach(b => b.onclick = async () => {
     const v = parseFloat($('#g-' + b.dataset.g).value); if (isNaN(v)) return toast('اكتب الدرجة', true);
     const { data, error } = await sb.rpc('grade_essay', { p_attempt: a.id, p_question: b.dataset.g, p_points: v });
@@ -266,3 +266,5 @@ async function attemptModal(a, qs, ex, examId) {
 }
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') e.target.classList.add('hidden'); });
 init();
+
+function ask(msg){return new Promise(res=>{const o=document.createElement('div');o.className='overlay';o.style.zIndex=200;o.style.background='rgba(15,23,42,.6)';o.innerHTML='<div class="box" style="background:#fff;color:#12212e;border-radius:18px;padding:22px;max-width:380px"><p style="color:#12212e;font-weight:700;font-size:16px;line-height:1.8">'+String(msg).replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</p><div style="display:flex;gap:8px"><button class="btn" id="aY" style="flex:1">تأكيد</button><button class="btn ghost" id="aN" style="flex:1">إلغاء</button></div></div>';document.body.appendChild(o);o.querySelector('#aY').onclick=()=>{o.remove();res(true)};o.querySelector('#aN').onclick=()=>{o.remove();res(false)};});}
