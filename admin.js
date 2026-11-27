@@ -1,3 +1,4 @@
+import { buildDocx } from "./docx-lite.js?v=9";
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 const sb = createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
 const $ = (s) => document.querySelector(s);
@@ -60,6 +61,24 @@ function route() {
   return listView();
 }
 
+
+async function exportWord(ex, at) {
+  if (!at) { const r = await sb.from('attempts').select('*').eq('exam_id', ex.id).order('started_at'); if (r.error) return toast(r.error.message, true); at = r.data; }
+  at = at.slice().sort((x, y) => new Date(x.started_at) - new Date(y.started_at));
+  const done = at.filter(a => a.status !== 'in_progress');
+  const sc = done.filter(a => a.score != null);
+  const avg = sc.length ? (sc.reduce((t, a) => t + (+a.score || 0), 0) / sc.length).toFixed(1) : '—';
+  const blob = buildDocx({
+    title: 'نتائج امتحان: ' + ex.title,
+    lines: ['عدد الطلاب: ' + at.length + '   |   سلّموا: ' + done.length + '   |   متوسط الدرجات: ' + avg, 'مدة الامتحان: ' + ex.duration_minutes + ' دقيقة', 'تاريخ التصدير: ' + new Date().toLocaleDateString('ar-EG')],
+    headers: ['م', 'اسم الطالب', 'الحالة', 'الدرجة', 'النسبة', 'وقت البدء', 'ملاحظات'],
+    widths: [500, 2600, 1500, 1200, 900, 1900, 1900],
+    rows: at.map((a, i) => [String(i + 1), a.student_name, (ST[a.status] || [a.status])[0] + (a.needs_manual ? ' (مقالي لم يُصحح)' : ''), a.score == null ? '—' : a.score + ' / ' + a.max_score, a.score != null && +a.max_score ? Math.round(a.score / a.max_score * 100) + '%' : '—', fmt(a.started_at), (a.violation || '') + (a.device_hash.includes('#archived-') ? ' مؤرشفة' : '')])
+  });
+  const el = document.createElement('a'); el.href = URL.createObjectURL(blob); el.download = 'نتائج-' + ex.title.replace(/[\\/:*?"<>|]/g, '').slice(0, 40) + '.docx'; el.click();
+  toast('تم تنزيل ملف الوورد ✓');
+}
+
 // ---------- exams list ----------
 async function listView() {
   root.innerHTML = '<div class="card"><p class="muted">جاري التحميل…</p></div>';
@@ -78,6 +97,7 @@ async function listView() {
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="btn sm" data-edit="${e.id}">تعديل / أسئلة</button>
           <button class="btn ghost sm" data-res="${e.id}">النتائج</button>
+          <button class="btn ghost sm" data-word="${e.id}">⬇ Word</button>
           <button class="btn ghost sm" data-copy="${e.token}">نسخ رابط الطلاب</button></div></div></div>`).join('')
       : '<div class="card center"><div class="big-emoji">📝</div><p class="muted">لا توجد امتحانات بعد. اضغط "امتحان جديد".</p></div>'}`;
   $('#bk').onclick = async () => {
@@ -94,6 +114,7 @@ async function listView() {
   };
   root.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => location.hash = '#/exam/' + b.dataset.edit);
   root.querySelectorAll('[data-res]').forEach(b => b.onclick = () => location.hash = '#/exam/' + b.dataset.res + '/results');
+  root.querySelectorAll('[data-word]').forEach(b => b.onclick = () => exportWord(exams.find(x => x.id === b.dataset.word)));
   root.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => copy(link(b.dataset.copy)));
 }
 
@@ -220,7 +241,7 @@ async function resultsView(id) {
   const avg = done.length ? (done.reduce((s, a) => s + (+a.score || 0), 0) / done.length).toFixed(1) : '—';
   root.innerHTML = `<p><a href="#/exam/${id}">→ ${esc(ex.title)}</a></p>
   <div class="review-stats"><div class="stat"><b>${at.length}</b><span>دخلوا</span></div><div class="stat"><b>${done.length}</b><span>سلّموا</span></div><div class="stat"><b>${avg}</b><span>المتوسط</span></div></div>
-  <div style="display:flex;gap:8px;margin-bottom:12px"><button id="csv" class="btn ghost sm">تصدير CSV</button><button id="rf" class="btn ghost sm">تحديث</button></div>
+  <div style="display:flex;gap:8px;margin-bottom:12px"><button id="csv" class="btn ghost sm">تصدير CSV</button><button id="wd" class="btn sm">⬇ تصدير Word</button><button id="rf" class="btn ghost sm">تحديث</button></div>
   <div class="card" style="padding:0;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:14px">
     <thead><tr style="background:#f8fafc;text-align:right"><th style="padding:10px">الاسم</th><th>الحالة</th><th>الدرجة</th><th>بدأ</th><th>ملاحظات</th><th></th></tr></thead>
     <tbody>${at.map(a => { const s = ST[a.status] || [a.status, 'gray']; return `<tr style="border-top:1px solid #eef2f6">
@@ -229,6 +250,7 @@ async function resultsView(id) {
       <td class="small">${fmt(a.started_at)}</td><td class="small">${esc(a.violation || '')}${a.device_hash.includes('#archived-') ? ' <span class="chip gray">مؤرشفة (أُعطي محاولة جديدة)</span>' : ''}</td>
       <td><button class="btn sm" data-v="${a.id}">عرض</button></td></tr>`; }).join('') || '<tr><td colspan="6" class="muted center" style="padding:20px">لم يدخل أحد بعد</td></tr>'}</tbody></table></div>`;
   $('#rf').onclick = () => resultsView(id);
+  $('#wd').onclick = () => exportWord(ex, at);
   $('#csv').onclick = () => {
     const rows = [['الاسم', 'الحالة', 'الدرجة', 'من', 'بدأ', 'سلّم', 'ملاحظات']].concat(at.map(a => [a.student_name, (ST[a.status] || [a.status])[0], a.score ?? '', a.max_score ?? '', a.started_at, a.submitted_at || '', a.violation || '']));
     const csv = '\ufeff' + rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n');
