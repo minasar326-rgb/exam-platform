@@ -177,3 +177,11 @@ details summary::-webkit-details-marker{display:none}
   .exam-hero h1{font-size:22px}
   .q-prompt{font-size:17.5px}
 }
+
+/* ---------- utilities / admin ---------- */
+.hidden{display:none !important}
+#modal.overlay{background:rgba(15,23,42,.55);align-items:start;overflow:auto;text-align:right}
+#modal .box h2{color:#12212e}
+#modal .box p{color:#12212e}
+table th{padding:10px;font-size:13px;color:#475467}
+td{vertical-align:middle}
