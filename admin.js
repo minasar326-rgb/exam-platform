@@ -122,6 +122,16 @@ async function renderExams() {
       <h1 style="margin:0">امتحاناتي</h1>
       <a class="btn" href="#/new">+ امتحان جديد</a>
     </div>`;
+  html += `<details class="card" style="padding:14px">
+      <summary style="cursor:pointer;font-weight:700">إزاي تستخدم المنصة (دليل سريع)</summary>
+      <ol style="margin:10px 0 0;padding-inline-start:20px;font-size:14px;line-height:1.9">
+        <li>دوس <b>امتحان جديد</b> واكتب العنوان ومدة الامتحان.</li>
+        <li>من صفحة <b>الأسئلة</b> ضيف الأسئلة: اختيار من متعدد، صح وغلط، أكمل، أو مقالي. وتقدر ترفق صورة أو ملف PDF لأي سؤال.</li>
+        <li>بعد ما تخلص، دوس <b>نسخ لينك الطالب</b> وابعته للطلاب (واتساب أو جروب). اللينك بيفتح الامتحان بس.</li>
+        <li>كل طالب بيدخل <b>مرة واحدة بس</b> من جهازه. لو خرج من الصفحة الامتحان بيتقفل وبيتسلّم لوحده.</li>
+        <li>من <b>النتائج</b> تشوف مين دخل وإجاباتهم، وتدوس <b>تصحيح تلقائي للكل</b> فتحسب درجات الأسئلة الموضوعية، وتصحح المقالي بإيدك.</li>
+      </ol>
+    </details>`;
   if (!exams.length) {
     html += `<div class="card empty">لسه مفيش امتحانات. دوس "امتحان جديد" وابدأ.</div>`;
     root.innerHTML = html; return;
