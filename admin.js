@@ -68,7 +68,7 @@ async function listView() {
   const { data: att } = await sb.from('attempts').select('exam_id,status');
   const cnt = {}; (att || []).forEach(a => cnt[a.exam_id] = (cnt[a.exam_id] || 0) + 1);
   root.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 14px">
-      <h1 style="margin:0">امتحاناتي</h1><button id="new" class="btn">＋ امتحان جديد</button></div>
+      <h1 style="margin:0">امتحاناتي</h1><div style="display:flex;gap:8px"><button id="bk" class="btn ghost">⬇ نسخة احتياطية</button><button id="new" class="btn">＋ امتحان جديد</button></div></div>
     ${exams.length ? exams.map(e => `<div class="card" style="margin-bottom:12px">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
         <div><h3 style="margin:0 0 4px">${esc(e.title)}</h3>
@@ -80,6 +80,13 @@ async function listView() {
           <button class="btn ghost sm" data-res="${e.id}">النتائج</button>
           <button class="btn ghost sm" data-copy="${e.token}">نسخ رابط الطلاب</button></div></div></div>`).join('')
       : '<div class="card center"><div class="big-emoji">📝</div><p class="muted">لا توجد امتحانات بعد. اضغط "امتحان جديد".</p></div>'}`;
+  $('#bk').onclick = async () => {
+    const [q, a2] = await Promise.all([sb.from('questions').select('*'), sb.from('attempts').select('*')]);
+    if (q.error || a2.error) return toast('تعذر تجهيز النسخة', true);
+    const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), exams, questions: q.data, attempts: a2.data }, null, 1)], { type: 'application/json' });
+    const el = document.createElement('a'); el.href = URL.createObjectURL(blob); el.download = 'exam-backup-' + new Date().toISOString().slice(0, 10) + '.json'; el.click();
+    toast('تم تنزيل النسخة الاحتياطية ✓');
+  };
   $('#new').onclick = async () => {
     const { data, error } = await sb.from('exams').insert({ title: 'امتحان جديد', token: token(), duration_minutes: 30 }).select().single();
     if (error) return toast(error.message, true);
@@ -103,6 +110,8 @@ async function examView(id) {
     <label>الوصف / التعليمات</label><textarea id="d">${esc(ex.description || '')}</textarea>
     <div class="row"><div><label>المدة (بالدقائق)</label><input id="m" type="number" min="1" max="600" value="${ex.duration_minutes}"></div>
     <div><label>الحالة</label><select id="o"><option value="true" ${ex.is_open ? 'selected' : ''}>مفتوح</option><option value="false" ${!ex.is_open ? 'selected' : ''}>مغلق</option></select></div>
+    <div><label>ترتيب الأسئلة</label><select id="sq"><option value="false" ${!ex.shuffle_questions ? 'selected' : ''}>ثابت</option><option value="true" ${ex.shuffle_questions ? 'selected' : ''}>عشوائي لكل طالب</option></select></div>
+    <div><label>ترتيب الاختيارات</label><select id="so"><option value="false" ${!ex.shuffle_options ? 'selected' : ''}>ثابت</option><option value="true" ${ex.shuffle_options ? 'selected' : ''}>عشوائي لكل طالب</option></select></div>
     <div><label>إظهار الدرجة للطالب</label><select id="s"><option value="true" ${ex.show_score ? 'selected' : ''}>نعم</option><option value="false" ${!ex.show_score ? 'selected' : ''}>لا</option></select></div></div>
     <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap"><button id="save" class="btn">حفظ</button>
     <button id="res" class="btn ghost">النتائج</button><button id="del" class="btn danger">حذف الامتحان</button></div></div>
@@ -117,7 +126,7 @@ async function examView(id) {
   $('#cp').onclick = () => copy(L);
   $('#res').onclick = () => location.hash = '#/exam/' + id + '/results';
   $('#save').onclick = async () => {
-    const { error } = await sb.from('exams').update({ title: $('#t').value.trim() || 'امتحان', description: $('#d').value, duration_minutes: Math.max(1, +$('#m').value || 30), is_open: $('#o').value === 'true', show_score: $('#s').value === 'true' }).eq('id', id);
+    const { error } = await sb.from('exams').update({ title: $('#t').value.trim() || 'امتحان', description: $('#d').value, duration_minutes: Math.max(1, +$('#m').value || 30), is_open: $('#o').value === 'true', show_score: $('#s').value === 'true', shuffle_questions: $('#sq').value === 'true', shuffle_options: $('#so').value === 'true' }).eq('id', id);
     toast(error ? error.message : 'تم الحفظ ✓', !!error);
   };
   $('#del').onclick = async () => {
@@ -253,7 +262,8 @@ async function attemptModal(a, qs, ex, examId) {
       ${q.type !== 'essay' ? `<div class="small muted">الصحيحة: ${corrText(q)} · ${g.correct ? '✔ صحيح' : '✘ خطأ'}</div>`
         : `<div style="margin-top:8px;display:flex;gap:8px;align-items:center"><input type="number" min="0" max="${q.points}" step="0.5" id="g-${q.id}" value="${g.points ?? ''}" placeholder="الدرجة" style="max-width:110px"><span class="muted small">من ${q.points}</span><button class="btn sm" data-g="${q.id}">حفظ الدرجة</button></div>`}</div>`; }).join('')}
     <div class="small muted" style="margin:8px 0">بدأ: ${fmt(a.started_at)} · سلّم: ${fmt(a.submitted_at)} · أحداث: ${(ev || []).length}${(ev || []).slice(-5).map(e => ` · ${esc(e.kind)}`).join('')}</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button id="rs" class="btn danger sm">السماح بمحاولة جديدة (تتحفظ القديمة)</button><button id="xt" class="btn ghost sm">إغلاق</button></div>`;
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button id="rs" class="btn danger sm">السماح بمحاولة جديدة (تتحفظ القديمة)</button>${a.status === 'in_progress' ? '<button id="et" class="btn sm">＋ زوّد 5 دقايق</button>' : ''}<button id="xt" class="btn ghost sm">إغلاق</button></div>`;
+  if ($('#et')) $('#et').onclick = async () => { const exp = new Date(new Date(a.expires_at).getTime() + 5 * 60000).toISOString(); const { error } = await sb.from('attempts').update({ expires_at: exp }).eq('id', a.id).eq('status', 'in_progress'); if (error) return toast(error.message, true); a.expires_at = exp; toast('اتزاد 5 دقايق للطالب ✓'); };
   $('#xt').onclick = () => { m.classList.add('hidden'); resultsView(examId); };
   $('#rs').onclick = async () => { if (!await ask('السماح للطالب بمحاولة جديدة؟ المحاولة الحالية بدرجاتها هتفضل محفوظة عندك في النتائج.')) return; const { error } = await sb.from('attempts').update({ device_hash: a.device_hash.split('#archived-')[0] + '#archived-' + a.id }).eq('id', a.id); if (error) return toast(error.message, true); m.classList.add('hidden'); resultsView(examId); };
   box.querySelectorAll('[data-g]').forEach(b => b.onclick = async () => {
