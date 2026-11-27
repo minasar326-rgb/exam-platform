@@ -37,7 +37,7 @@ function loginView(msg) {
   const go = async () => {
     const { error } = await sb.auth.signInWithPassword({ email: $('#em').value.trim(), password: $('#pw').value });
     if (error) return loginView('بيانات الدخول غير صحيحة');
-    init();
+    location.reload();
   };
   $('#go').onclick = go; $('#pw').onkeydown = (e) => e.key === 'Enter' && go();
   $('#goog').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
