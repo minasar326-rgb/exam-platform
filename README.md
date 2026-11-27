@@ -1,32 +1,22 @@
-# منصة الامتحانات — Online Exam Platform
+# منصة الامتحانات (Exam Platform)
 
-Arabic (RTL) exam platform for a tutor and his students.
+منصة امتحانات أونلاين بالعربي (RTL)، واجهة ثابتة على GitHub Pages وباك إند حقيقي على Supabase (Postgres + Auth + Storage).
 
-- **Frontend:** static site (HTML/CSS/JS, Firebase JS SDK from CDN) hosted on GitHub Pages.
-- **Backend:** Firebase (Firestore database + Firebase Auth). No server to run, free Spark plan.
-- **Student page:** `exam.html?e=<examId>` — the link the teacher sends. It only opens the exam.
-- **Teacher page:** `admin.html` — sign in with the teacher's Google account.
+- الطلاب: `exam.html?t=<token>` يفتح الامتحان فقط.
+- المدرس: `admin.html` (دخول بالإيميل وكلمة المرور).
 
-## How the rules keep it honest
-`firestore.rules` is the backend. It enforces:
-- Students can read an exam and its questions only if they have its ID (unguessable, random).
-- Answer keys live in `keys/{examId}`, readable only by the teacher account.
-- One attempt per device: the attempt document ID is the device fingerprint hash, so a second
-  `create` fails. Changing the name does not help.
-- After the exam is submitted or locked, no more writes are possible.
-- A hard time limit: rules compare `request.time` with `startedAt + duration` from the exam doc,
-  so a doctored clock or a paused tab cannot buy extra time.
+## المميزات
+- أسئلة: اختيار من متعدد، صح/غلط، أكمل، مقالي، مع صورة أو PDF.
+- تصحيح تلقائي للموضوعي، وتصحيح يدوي للمقالي.
+- محاولة واحدة لكل جهاز (بصمة الجهاز + فرض من السيرفر).
+- الخروج من الصفحة ينهي الامتحان ويمنع الدخول مرة أخرى.
+- مؤقت تنازلي، حفظ تلقائي، علامة مراجعة، شاشة مراجعة قبل التسليم، الوقت يحسب من السيرفر.
+- نتائج، تصدير CSV، وإمكانية حذف محاولة للسماح بمحاولة جديدة.
 
-## Setup notes
-1. `site/config.js` holds the public Firebase web config.
-2. Paste `firestore.rules` into Firebase Console → Firestore → Rules → Publish.
-3. Enable Google sign-in (and Email/Password) in Firebase Auth, and add the GitHub Pages domain
-   to Auth → Settings → Authorized domains.
-4. Deploy the `site/` folder to GitHub Pages.
+## الإعداد
+1. أنشئ مشروع Supabase وشغّل `db/schema.sql` في SQL Editor.
+2. ضع الرابط والمفتاح العام في `site/config.js`.
+3. أضف حساب المدرس في Auth ثم أضفه في جدول `admins`.
+4. فعّل GitHub Pages.
 
-## Known limits (Spark plan)
-- Images are stored compressed inside the question document (max ~900 KB base64); PDFs are
-  capped at ~700 KB. Firebase Storage on a new project needs the paid Blaze plan, so files are
-  kept in Firestore to stay free.
-- Scoring runs in the teacher's admin page ("تصحيح تلقائي للكل") because Cloud Functions also
-  need Blaze. Students see their score after the teacher grades.
+مفتاح anon عام بطبيعته، وكل الحماية في سياسات RLS ودوال الـ RPC.
