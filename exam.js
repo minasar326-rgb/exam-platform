@@ -1,75 +1,55 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import {
-  getFirestore, doc, getDoc, setDoc, updateDoc,
-  collection, getDocs, query, orderBy, serverTimestamp
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 
-const app = initializeApp(window.FIREBASE_CONFIG);
-const db = getFirestore(app);
+const sb = createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
 
 const appEl = document.getElementById('app');
 const overlayEl = document.getElementById('overlay');
+const token = (new URLSearchParams(location.search).get('t') || '').trim();
 
-const params = new URLSearchParams(location.search);
-const examId = (params.get('e') || '').trim();
+const state = {
+  exam: null, questions: [], index: 0, answers: {}, flags: new Set(),
+  attemptId: null, device: null, deadline: 0, skew: 0,
+  timerId: null, hbId: null, armed: false, finished: false, screen: 'loading'
+};
 
-let exam = null;
-let questions = [];
-let attemptRef = null;
-let deviceId = null;
-let answers = {};
-let deadline = 0;
-let timerId = null;
-let armed = false;
-let locked = false;
-let submitted = false;
-const saveTimers = {};
-
-/* ---------------- helpers ---------------- */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const TYPE = { mcq: 'اختيار من متعدد', tf: 'صح وغلط', fill: 'أكمل', essay: 'مقالي' };
+const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
-function screenError(title, msg) {
-  appEl.innerHTML = `<div class="card" style="text-align:center">
-    <h1>${esc(title)}</h1>
-    <p class="muted">${esc(msg)}</p>
-  </div>`;
+/* ---------- helpers ---------- */
+function fatal(title, msg) {
+  state.screen = 'fatal';
+  appEl.innerHTML = `<div class="card center" style="margin-top:12vh">
+    <div class="big-emoji">⚠️</div>
+    <h1>${esc(title)}</h1><p class="muted">${esc(msg)}</p></div>`;
 }
 
-function showOverlay(html) {
+function overlay(html) {
   overlayEl.querySelector('.box').innerHTML = html;
   overlayEl.classList.remove('hidden');
 }
 
-/* device fingerprint -> stable hash per device/browser */
 function canvasSig() {
   try {
-    const c = document.createElement('canvas');
-    c.width = 240; c.height = 60;
+    const c = document.createElement('canvas'); c.width = 240; c.height = 60;
     const x = c.getContext('2d');
-    x.textBaseline = 'top';
-    x.font = '16px Arial';
-    x.fillStyle = '#0f766e';
-    x.fillRect(0, 0, 240, 60);
-    x.fillStyle = '#fff';
-    x.fillText('exam-device-fp-0123456789', 4, 8);
-    x.fillStyle = 'rgba(255,255,255,.5)';
-    x.fillText('قياس البصمة', 4, 30);
+    x.textBaseline = 'top'; x.font = '16px Arial';
+    x.fillStyle = '#0f766e'; x.fillRect(0, 0, 240, 60);
+    x.fillStyle = '#fff'; x.fillText('exam-fp-0123456789', 4, 8);
+    x.fillStyle = 'rgba(255,255,255,.5)'; x.fillText('بصمة الجهاز', 4, 30);
     return c.toDataURL().slice(-160);
   } catch (e) { return 'n/a'; }
 }
-
 function webglSig() {
   try {
     const c = document.createElement('canvas');
     const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
     if (!gl) return 'none';
     const d = gl.getExtension('WEBGL_debug_renderer_info');
-    const r = d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-    return String(r).slice(0, 80);
+    return String(d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)).slice(0, 80);
   } catch (e) { return 'n/a'; }
 }
-
-async function makeDeviceId() {
+async function deviceId() {
   const parts = [
     navigator.userAgent, navigator.language, (navigator.languages || []).join(','),
     screen.width + 'x' + screen.height, screen.colorDepth, window.devicePixelRatio,
@@ -80,332 +60,345 @@ async function makeDeviceId() {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
 }
 
-function blobUrl(u) {
-  if (!u) return '';
-  if (!u.startsWith('data:')) return u;
-  try {
-    const [meta, b64] = u.split(',');
-    const mime = (meta.match(/data:([^;]+)/) || [])[1] || 'application/octet-stream';
-    const bin = atob(b64);
-    const arr = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-    return URL.createObjectURL(new Blob([arr], { type: mime }));
-  } catch (e) { return ''; }
-}
-
-/* ---------------- load ---------------- */
-async function loadExam() {
-  if (!examId) { screenError('لينك غير صالح', 'اللينك اللي فتحته ناقص. اطلب من مدرسك يبعتلك اللينك كامل.'); return false; }
-  try {
-    const snap = await getDoc(doc(db, 'exams', examId));
-    if (!snap.exists()) { screenError('الامتحان غير موجود', 'ممكن اللينك قديم أو اتشال. كلم مدرسك.'); return false; }
-    exam = { id: examId, ...snap.data() };
-    const qs = await getDocs(query(collection(db, 'exams', examId, 'questions'), orderBy('position')));
-    questions = qs.docs.map(d => ({ id: d.id, ...d.data() }));
-    return true;
-  } catch (e) {
-    console.error(e);
-    screenError('مشكلة في الاتصال', 'مش قادرين نحمّل الامتحان دلوقتي. اتأكد من النت وجرب تاني.');
-    return false;
-  }
-}
-
-async function init() {
-  if (!await loadExam()) return;
-  deviceId = await makeDeviceId();
-  attemptRef = doc(db, 'exams', examId, 'attempts', deviceId);
-
-  let existing = null;
-  try {
-    const snap = await getDoc(attemptRef);
-    if (snap.exists()) existing = snap.data();
-  } catch (e) { /* rules may block; treat as none */ }
-
-  if (existing) {
-    if (existing.status === 'in_progress') {
-      // reloaded / came back mid-exam: the exam ends here
-      try {
-        await updateDoc(attemptRef, { status: 'locked', violation: 'reopened', submittedAt: serverTimestamp() });
-      } catch (e) {}
-      existing.status = 'locked';
-      existing.violation = 'reopened';
-    }
-    showTaken(existing);
-    return;
-  }
+/* ---------- boot ---------- */
+async function boot() {
+  if (!token) return fatal('لينك غير صالح', 'اللينك اللي فتحته ناقص. اطلب من مدرسك يبعتلك اللينك كامل.');
+  const { data, error } = await sb.rpc('exam_info', { p_token: token });
+  if (error) { console.error(error); return fatal('مشكلة في الاتصال', 'مش قادرين نحمّل الامتحان. اتأكد من النت وجرب تاني.'); }
+  if (!data || !data.ok) return fatal('الامتحان غير موجود', 'ممكن اللينك قديم أو اتشال. كلم مدرسك.');
+  state.exam = data;
+  state.device = await deviceId();
   renderIntro();
 }
 
+/* ---------- intro ---------- */
 function renderIntro() {
-  if (!exam.isOpen) {
-    screenError('الامتحان مقفول', 'الامتحان ده مش مفتوح حاليًا. كلم مدرسك.');
-    return;
-  }
-  const mins = Number(exam.durationMinutes) || 60;
+  const e = state.exam;
+  if (!e.is_open) return fatal('الامتحان مقفول', 'الامتحان ده مش مفتوح حاليًا. كلم مدرسك.');
+  state.screen = 'intro';
   appEl.innerHTML = `
+  <div class="exam-hero">
+    <div class="hero-badge">منصة الامتحانات</div>
+    <h1>${esc(e.title)}</h1>
+    ${e.description ? `<p class="hero-desc">${esc(e.description)}</p>` : ''}
+    <div class="hero-stats">
+      <div class="stat"><b>${esc(e.duration_minutes)}</b><span>دقيقة</span></div>
+      <div class="stat"><b>${esc(e.question_count)}</b><span>سؤال</span></div>
+      <div class="stat"><b>1</b><span>محاولة</span></div>
+    </div>
+  </div>
   <div class="card">
-    <h1>${esc(exam.title || 'امتحان')}</h1>
-    ${exam.description ? `<p class="muted" style="white-space:pre-wrap">${esc(exam.description)}</p>` : ''}
-    <div class="row" style="margin:14px 0">
-      <div class="chip gray">⏱ ${mins} دقيقة</div>
-      <div class="chip gray">❓ ${questions.length} سؤال</div>
-      <div class="chip gray">🔒 محاولة واحدة</div>
-    </div>
-    <div class="notice warn">
-      <b>اقرا ده كويس قبل ما تبدأ:</b>
-      <ul style="margin:8px 0 0;padding-inline-start:20px">
-        <li>عندك <b>محاولة واحدة بس</b> على الجهاز ده. لو خرجت مش هتقدر ترجع تاني.</li>
-        <li>لو خرجت من الصفحة أو قفلت المتصفح أو فتحت تطبيق تاني، <b>الامتحان بيتقفل فورًا وبيتسلّم لوحده</b>.</li>
-        <li>الوقت بيبدأ أول ما تدوس "ابدأ الامتحان" ومش بيتوقف.</li>
-        <li>إجاباتك بتتحفظ أول بأول.</li>
-      </ul>
-    </div>
-    <label for="name">اسمك (اكتبه صح عشان المدرس يعرفك)</label>
-    <input id="name" type="text" autocomplete="name" placeholder="الاسم بالكامل">
-    <div style="margin-top:16px">
-      <button id="start" class="btn block">ابدأ الامتحان</button>
-    </div>
+    <h2>قبل ما تبدأ</h2>
+    <ul class="rules">
+      <li><b>محاولة واحدة بس</b> على الجهاز ده. لو خرجت مش هتقدر ترجع.</li>
+      <li>الامتحان <b>بيتقفل تلقائيًا</b> لو خرجت من الصفحة أو قفلت المتصفح أو فتحت تطبيق تاني.</li>
+      <li>الوقت بيبدأ أول ما تدوس «ابدأ» ومش بيتوقف.</li>
+      <li>إجاباتك بتتحفظ أول بأول، وتقدر تعلّم أي سؤال للمراجعة قبل التسليم.</li>
+    </ul>
+    <label for="name">اسمك</label>
+    <input id="name" type="text" autocomplete="name" placeholder="اكتب اسمك بالكامل" enterkeyhint="done">
+    <button id="start" class="btn block big-btn">ابدأ الامتحان</button>
+    <p class="fineprint">بالضغط على «ابدأ» أنت موافق على إن الامتحان بيتقفل لو خرجت من الصفحة.</p>
   </div>`;
-  document.getElementById('start').onclick = startExam;
+  document.getElementById('start').onclick = start;
+  document.getElementById('name').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') start(); });
 }
 
-async function startExam() {
+async function start() {
   const btn = document.getElementById('start');
-  btn.disabled = true; btn.textContent = 'بيبدأ…';
+  if (btn) { btn.disabled = true; btn.textContent = 'بيبدأ…'; }
   const name = (document.getElementById('name').value || '').trim();
-  try {
-    await setDoc(attemptRef, {
-      studentName: name || 'طالب',
-      status: 'in_progress',
-      startedAt: serverTimestamp(),
-      lastSeen: serverTimestamp(),
-      answers: {},
-      userAgent: (navigator.userAgent || '').slice(0, 300)
-    });
-  } catch (e) {
-    console.error(e);
-    const snap = await getDoc(attemptRef).catch(() => null);
-    if (snap && snap.exists()) { showTaken(snap.data()); return; }
-    screenError('مش قادر تبدأ', 'حصلت مشكلة وقت بدء الامتحان. جرب تحدّث الصفحة.');
-    return;
+  const { data, error } = await sb.rpc('start_attempt', {
+    p_token: token, p_device: state.device, p_name: name || 'طالب',
+    p_ua: (navigator.userAgent || '').slice(0, 300)
+  });
+  if (error) { console.error(error); return fatal('مش قادر تبدأ', 'حصلت مشكلة وقت بدء الامتحان. جرب تحدّث الصفحة.'); }
+  if (!data.ok) {
+    if (data.error === 'already_taken') return blocked(data.attempt);
+    if (data.error === 'closed') return fatal('الامتحان مقفول', 'الامتحان ده مش مفتوح حاليًا.');
+    return fatal('مش قادر تبدأ', 'حاول تاني بعد شوية.');
   }
-  const snap = await getDoc(attemptRef);
-  const data = snap.data();
-  const startedMs = data.startedAt && data.startedAt.toMillis ? data.startedAt.toMillis() : Date.now();
-  deadline = startedMs + (Number(exam.durationMinutes) || 60) * 60000;
+  state.attemptId = data.attempt_id;
+  state.questions = data.questions || [];
+  state.skew = new Date(data.server_now).getTime() - Date.now();
+  state.deadline = new Date(data.expires_at).getTime() - state.skew;
+  state.index = 0;
+  state.screen = 'exam';
   renderExam();
   startTimer();
   armAntiCheat();
+  state.hbId = setInterval(heartbeat, 20000);
 }
 
-/* ---------------- exam ---------------- */
+/* ---------- exam screen ---------- */
 function renderExam() {
+  const q = state.questions[state.index];
+  const total = state.questions.length;
   appEl.innerHTML = `
-    <div class="timer" id="timer"><span>⏱ <span class="t" id="clock">--:--</span></span><span id="progressTxt" class="muted" style="color:#cbd5e1"></span></div>
-    <div class="progress"><i id="bar"></i></div>
-    <div class="card" style="margin-top:10px">
-      <h2 style="font-size:16px">${esc(exam.title || 'امتحان')}</h2>
-      <p class="muted" style="font-size:13px;margin:0">لو خرجت من الصفحة الامتحان هيتقفل — متعملش reload ومتفتحش تطبيق تاني.</p>
+  <header class="exam-top">
+    <div class="top-line">
+      <span class="exam-title">${esc(state.exam.title)}</span>
+      <span class="timer" id="timer"><span class="dot"></span><b id="clock">--:--</b></span>
     </div>
-    <div id="qlist"></div>
-    <div class="card">
-      <button id="submitBtn" class="btn block">تسليم الامتحان</button>
-      <p class="muted" style="font-size:12px;margin:10px 0 0;text-align:center">بعد التسليم مش هتقدر تعدّل إجاباتك.</p>
-    </div>`;
-  const list = document.getElementById('qlist');
-  questions.forEach((q, i) => list.appendChild(renderQuestion(q, i)));
-  document.getElementById('submitBtn').onclick = () => {
-    const left = unanswered();
-    const msg = left > 0 ? `فاضل ${left} سؤال مش مجاوب عليهم. تسلّم برضه؟` : 'متأكد إنك عايز تسلّم؟';
-    if (confirm(msg)) submit('manual');
+    <div class="bar"><i id="bar"></i></div>
+    <div class="palette" id="palette"></div>
+  </header>
+  <main class="q-area" id="qarea"></main>
+  <footer class="exam-foot">
+    <button class="btn ghost" id="prev">السابق</button>
+    <span class="foot-count" id="footcount"></span>
+    <button class="btn" id="next">التالي</button>
+  </footer>`;
+  renderPalette();
+  renderQuestion();
+  document.getElementById('prev').onclick = () => { if (state.index > 0) { state.index--; renderQuestion(); renderPalette(); } };
+  document.getElementById('next').onclick = () => {
+    if (state.index < total - 1) { state.index++; renderQuestion(); renderPalette(); }
+    else renderReview();
   };
-  updateProgress();
 }
 
-function renderQuestion(q, i) {
-  const el = document.createElement('div');
-  el.className = 'q';
-  el.dataset.qid = q.id;
+function renderPalette() {
+  const pal = document.getElementById('palette');
+  if (!pal) return;
+  pal.innerHTML = state.questions.map((q, i) => {
+    const answered = isAnswered(q.id);
+    const cls = ['pchip'];
+    if (i === state.index) cls.push('cur');
+    if (answered) cls.push('done');
+    if (state.flags.has(q.id)) cls.push('flag');
+    return `<button class="${cls.join(' ')}" data-i="${i}">${i + 1}</button>`;
+  }).join('');
+  pal.querySelectorAll('[data-i]').forEach(b => b.onclick = () => {
+    state.index = Number(b.dataset.i); renderQuestion(); renderPalette();
+  });
+  const bar = document.getElementById('bar');
+  if (bar) bar.style.width = Math.round(state.questions.filter(q => isAnswered(q.id)).length / (state.questions.length || 1) * 100) + '%';
+}
+
+function isAnswered(qid) {
+  const v = state.answers[qid];
+  return v !== undefined && v !== null && String(v).trim() !== '';
+}
+
+function renderQuestion() {
+  const q = state.questions[state.index];
+  const area = document.getElementById('qarea');
+  if (!q) return;
+  const foot = document.getElementById('footcount');
+  if (foot) foot.textContent = `${state.index + 1} / ${state.questions.length}`;
   let body = '';
-  const img = q.image ? blobUrl(q.image) : '';
-  const pdf = q.pdf ? blobUrl(q.pdf) : '';
-  if (img) body += `<img src="${img}" alt="صورة السؤال" loading="lazy">`;
-  if (pdf) body += `<p><a class="btn ghost sm" href="${pdf}" target="_blank" rel="noopener">📄 افتح ملف السؤال (PDF)</a></p>`;
+  if (q.image_url) body += `<img class="qimg" src="${esc(q.image_url)}" alt="صورة السؤال" loading="lazy">`;
+  if (q.pdf_url) body += `<a class="btn ghost sm" href="${esc(q.pdf_url)}" target="_blank" rel="noopener">📄 افتح ملف السؤال (PDF)</a>`;
 
   if (q.type === 'mcq') {
     const opts = Array.isArray(q.options) ? q.options : [];
-    body += opts.map(o => `<label class="opt" data-val="${esc(o.id)}">
-        <input type="radio" name="q_${esc(q.id)}" value="${esc(o.id)}">
-        <span>${esc(o.text)}</span></label>`).join('');
+    const cur = state.answers[q.id];
+    body += opts.map(o => `<button class="choice ${String(cur) === String(o.id) ? 'sel' : ''}" data-opt="${esc(o.id)}">
+        <span class="choice-mark">${String(cur) === String(o.id) ? '✓' : ''}</span>
+        <span>${esc(o.text)}</span></button>`).join('');
   } else if (q.type === 'tf') {
-    body += `<label class="opt" data-val="true"><input type="radio" name="q_${esc(q.id)}" value="true"><span>صح ✔</span></label>
-             <label class="opt" data-val="false"><input type="radio" name="q_${esc(q.id)}" value="false"><span>غلط ✘</span></label>`;
+    const cur = String(state.answers[q.id]);
+    body += `<div class="tf-row">
+      <button class="choice ${cur === 'true' ? 'sel' : ''}" data-opt="true"><span class="choice-mark">${cur === 'true' ? '✓' : ''}</span><span>صح ✔</span></button>
+      <button class="choice ${cur === 'false' ? 'sel' : ''}" data-opt="false"><span class="choice-mark">${cur === 'false' ? '✓' : ''}</span><span>غلط ✘</span></button>
+    </div>`;
   } else if (q.type === 'fill') {
-    body += `<input type="text" class="fillIn" placeholder="اكتب الإجابة">`;
+    body += `<input class="answer-input" id="fillIn" type="text" placeholder="اكتب الإجابة" value="${esc(state.answers[q.id] ?? '')}">`;
   } else {
-    body += `<textarea class="essayIn" placeholder="اكتب إجابتك"></textarea>`;
+    body += `<textarea class="answer-input" id="essayIn" rows="6" placeholder="اكتب إجابتك هنا">${esc(state.answers[q.id] ?? '')}</textarea>`;
   }
 
-  el.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-      <span class="qnum">سؤال ${i + 1} من ${questions.length}</span>
-      <span class="qbadge">${esc(typeLabel(q.type))} · ${esc(q.points)} درجة</span>
+  area.innerHTML = `
+    <div class="q-head">
+      <span class="q-count">سؤال ${state.index + 1} من ${state.questions.length}</span>
+      <span class="q-meta">${esc(TYPE[q.type] || '')} · ${esc(q.points)} درجة</span>
     </div>
-    <div class="prompt">${esc(q.prompt)}</div>
-    ${body}`;
+    <div class="q-prompt">${esc(q.prompt)}</div>
+    <div class="q-body">${body}</div>
+    <button class="flag-btn ${state.flags.has(q.id) ? 'on' : ''}" id="flagBtn">
+      ${state.flags.has(q.id) ? '🚩 متعلّم للمراجعة' : '⚐ علّم للمراجعة'}
+    </button>
+    <div class="saved" id="saved"></div>`;
 
-  el.querySelectorAll('input[type=radio]').forEach(r => {
-    r.onchange = () => {
-      el.querySelectorAll('.opt').forEach(o => o.classList.remove('sel'));
-      r.closest('.opt').classList.add('sel');
-      saveAnswer(q.id, r.value);
-    };
+  area.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => {
+    setAnswer(q.id, b.dataset.opt);
+    renderQuestion(); renderPalette();
   });
-  const fill = el.querySelector('.fillIn');
-  if (fill) fill.oninput = () => saveAnswer(q.id, fill.value);
-  const essay = el.querySelector('.essayIn');
-  if (essay) essay.oninput = () => saveAnswer(q.id, essay.value);
-  return el;
+  const fill = document.getElementById('fillIn');
+  if (fill) fill.oninput = () => { setAnswer(q.id, fill.value); renderPalette(); };
+  const essay = document.getElementById('essayIn');
+  if (essay) essay.oninput = () => { setAnswer(q.id, essay.value); renderPalette(); };
+  document.getElementById('flagBtn').onclick = () => {
+    if (state.flags.has(q.id)) state.flags.delete(q.id); else state.flags.add(q.id);
+    renderQuestion(); renderPalette();
+  };
 }
 
-function typeLabel(t) {
-  return { mcq: 'اختيار من متعدد', tf: 'صح وغلط', fill: 'أكمل', essay: 'مقالي' }[t] || t;
+let saveTimer = null;
+function setAnswer(qid, value) {
+  state.answers[qid] = value;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    const { error } = await sb.rpc('save_answer', {
+      p_attempt: state.attemptId, p_device: state.device, p_question: qid, p_value: value
+    });
+    const el = document.getElementById('saved');
+    if (el) { el.textContent = error ? '' : 'تم حفظ إجابتك ✓'; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 1600); }
+    if (error) console.warn(error);
+  }, 350);
 }
 
-function saveAnswer(qid, value) {
-  answers[qid] = value;
-  updateProgress();
-  clearTimeout(saveTimers[qid]);
-  saveTimers[qid] = setTimeout(async () => {
-    try { await updateDoc(attemptRef, { ['answers.' + qid]: value, lastSeen: serverTimestamp() }); }
-    catch (e) { console.warn('save failed', e); }
-  }, 400);
+/* ---------- review ---------- */
+function renderReview() {
+  state.screen = 'review';
+  const unanswered = state.questions.filter(q => !isAnswered(q.id)).length;
+  const flagged = state.questions.filter(q => state.flags.has(q.id)).length;
+  appEl.innerHTML = `
+  <header class="exam-top">
+    <div class="top-line">
+      <span class="exam-title">مراجعة قبل التسليم</span>
+      <span class="timer" id="timer"><span class="dot"></span><b id="clock">--:--</b></span>
+    </div>
+    <div class="bar"><i style="width:${Math.round((state.questions.length - unanswered) / (state.questions.length || 1) * 100)}%"></i></div>
+  </header>
+  <div class="card">
+    <h2>راجع إجاباتك</h2>
+    <div class="review-stats">
+      <div class="stat"><b>${state.questions.length - unanswered}</b><span>مجاوب</span></div>
+      <div class="stat"><b>${unanswered}</b><span>فاضي</span></div>
+      <div class="stat"><b>${flagged}</b><span>متعلّم</span></div>
+    </div>
+    <div class="review-list">
+      ${state.questions.map((q, i) => {
+        const ok = isAnswered(q.id), fl = state.flags.has(q.id);
+        return `<button class="review-row ${ok ? 'ok' : 'miss'}" data-i="${i}">
+          <span class="rnum">${i + 1}</span>
+          <span class="rtxt">${esc((q.prompt || '').slice(0, 60))}</span>
+          <span class="rstate">${fl ? '🚩' : ''} ${ok ? '✓' : '—'}</span></button>`;
+      }).join('')}
+    </div>
+    ${unanswered ? `<div class="notice warn">فاضل ${unanswered} سؤال من غير إجابة.</div>` : ''}
+    <button class="btn block big-btn" id="submit">تسليم الامتحان</button>
+    <button class="btn ghost block" id="back" style="margin-top:8px">رجوع للأسئلة</button>
+  </div>`;
+  document.querySelectorAll('.review-row').forEach(b => b.onclick = () => {
+    state.index = Number(b.dataset.i); renderExam();
+  });
+  document.getElementById('back').onclick = () => { state.index = state.questions.length - 1; renderExam(); };
+  document.getElementById('submit').onclick = () => {
+    const msg = unanswered ? `فاضل ${unanswered} سؤال مش مجاوب. تسلّم برضه؟` : 'متأكد إنك عايز تسلّم؟ مش هتقدر تعدّل بعد كده.';
+    if (confirm(msg)) submit('manual');
+  };
 }
 
-function answeredCount() {
-  return questions.filter(q => {
-    const v = answers[q.id];
-    return v !== undefined && v !== null && String(v).trim() !== '';
-  }).length;
-}
-function unanswered() { return questions.length - answeredCount(); }
-
-function updateProgress() {
-  const n = questions.length || 1;
-  const pct = Math.round(answeredCount() / n * 100);
-  const bar = document.getElementById('bar');
-  const txt = document.getElementById('progressTxt');
-  if (bar) bar.style.width = pct + '%';
-  if (txt) txt.textContent = `جاوبت ${answeredCount()} من ${questions.length}`;
-}
-
-/* ---------------- timer ---------------- */
+/* ---------- timer ---------- */
 function startTimer() {
   const tick = () => {
-    const left = Math.max(0, deadline - Date.now());
-    const s = Math.floor(left / 1000);
+    const left = Math.max(0, Math.floor((state.deadline - Date.now()) / 1000));
     const clock = document.getElementById('clock');
     const timer = document.getElementById('timer');
-    if (clock) {
-      clock.textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-      if (timer) timer.classList.toggle('low', s < 120);
-    }
-    if (left <= 0) { submit('timeout'); }
+    if (clock) clock.textContent = fmt(left);
+    if (timer) { timer.classList.toggle('low', left <= 300); timer.classList.toggle('crit', left <= 60); }
+    if (left <= 0 && !state.finished) submit('timeout');
   };
   tick();
-  timerId = setInterval(tick, 1000);
+  state.timerId = setInterval(tick, 1000);
 }
-function stopTimer() { if (timerId) clearInterval(timerId); timerId = null; }
+function stopTimer() { if (state.timerId) clearInterval(state.timerId); state.timerId = null; }
+async function heartbeat() {
+  if (state.finished || !state.attemptId) return;
+  const { data } = await sb.rpc('heartbeat', { p_attempt: state.attemptId, p_device: state.device });
+  if (data && data.status && data.status !== 'in_progress' && !state.finished) {
+    state.finished = true; disarm(); stopTimer(); blocked({ status: data.status });
+  }
+}
 
-/* ---------------- anti-cheat ---------------- */
+/* ---------- anti-cheat ---------- */
 let blurTimer = null;
-
 function armAntiCheat() {
-  if (armed) return;
-  armed = true;
+  if (state.armed) return;
+  state.armed = true;
   document.addEventListener('visibilitychange', onVis);
   window.addEventListener('blur', onBlur);
   window.addEventListener('focus', onFocus);
   window.addEventListener('pagehide', onPageHide);
 }
 function disarm() {
-  armed = false;
+  state.armed = false;
   document.removeEventListener('visibilitychange', onVis);
   window.removeEventListener('blur', onBlur);
   window.removeEventListener('focus', onFocus);
   window.removeEventListener('pagehide', onPageHide);
 }
-function onVis() {
-  if (document.visibilityState === 'hidden') lock('left_page');
-}
-function onBlur() {
-  clearTimeout(blurTimer);
-  blurTimer = setTimeout(() => { if (!document.hasFocus()) lock('lost_focus'); }, 1200);
-}
+function onVis() { if (document.visibilityState === 'hidden') lock('left_page'); }
+function onBlur() { clearTimeout(blurTimer); blurTimer = setTimeout(() => { if (!document.hasFocus()) lock('lost_focus'); }, 1500); }
 function onFocus() { clearTimeout(blurTimer); }
 function onPageHide() { lock('left_page'); }
 
 async function lock(reason) {
-  if (locked || submitted) return;
-  locked = true;
-  disarm();
-  stopTimer();
-  showOverlay(`
-    <div class="big">🔒</div>
+  if (state.finished) return;
+  state.finished = true;
+  disarm(); stopTimer();
+  if (state.hbId) clearInterval(state.hbId);
+  overlay(`
+    <div class="big-emoji">🔒</div>
     <h2>الامتحان اتقفل</h2>
     <p>خرجت من صفحة الامتحان، فبيتقفل تلقائيًا ومش هتقدر ترجع تكمّل.</p>
-    <p class="muted" style="color:#cbd5e1">اتسلّمت الإجابات اللي كنت كاتبها لحد اللحظة دي.</p>
-    <p style="margin-top:18px"><button class="btn" onclick="location.reload()">تحديث الصفحة</button></p>`);
-  try { await updateDoc(attemptRef, { status: 'locked', violation: reason, submittedAt: serverTimestamp() }); }
-  catch (e) { console.warn('lock failed', e); }
+    <p class="muted light">اتسلّمت الإجابات اللي كنت كاتبها لحد اللحظة دي.</p>
+    <button class="btn" onclick="location.reload()" style="margin-top:18px">تحديث الصفحة</button>`);
+  if (state.attemptId) {
+    try { await sb.rpc('report_violation', { p_attempt: state.attemptId, p_device: state.device, p_kind: reason }); }
+    catch (e) { console.warn(e); }
+  }
 }
 
+/* ---------- submit / done ---------- */
 async function submit(reason) {
-  if (submitted || locked) return;
-  submitted = true;
-  disarm();
-  stopTimer();
-  // flush pending answer saves
-  Object.keys(saveTimers).forEach(k => clearTimeout(saveTimers[k]));
+  if (state.finished) return;
+  state.finished = true;
+  disarm(); stopTimer();
+  if (state.hbId) clearInterval(state.hbId);
+  let res = null;
   try {
-    const patch = { status: 'submitted', submittedAt: serverTimestamp(), lastSeen: serverTimestamp() };
-    Object.keys(answers).forEach(qid => { patch['answers.' + qid] = answers[qid]; });
-    await updateDoc(attemptRef, patch);
-  } catch (e) { console.warn('submit failed', e); }
-  showDone(reason);
+    const { data } = await sb.rpc('submit_attempt', { p_attempt: state.attemptId, p_device: state.device, p_reason: reason });
+    res = data;
+  } catch (e) { console.warn(e); }
+  showDone(reason, res);
 }
 
-async function showDone(reason) {
-  let data = null;
-  try { const s = await getDoc(attemptRef); data = s.data(); } catch (e) {}
-  const score = data && data.score != null ? data.score : null;
-  const max = data && data.maxScore != null ? data.maxScore : null;
-  const showScore = exam && exam.showScore !== false && score != null;
-  showOverlay(`
-    <div class="big">✅</div>
+function showDone(reason, res) {
+  const score = res && res.score != null ? res.score : null;
+  const max = res && res.max_score != null ? res.max_score : null;
+  const showScore = state.exam && state.exam.show_score !== false && score != null;
+  overlay(`
+    <div class="big-emoji">✅</div>
     <h2>تم تسليم الامتحان</h2>
     ${reason === 'timeout' ? '<p>الوقت خلص، فاتسلّم الامتحان تلقائيًا.</p>' : ''}
-    ${showScore ? `<p style="font-size:20px;margin:14px 0"><b>درجتك: ${score} من ${max}</b></p>`
-                : '<p class="muted" style="color:#cbd5e1">الدرجة هتظهر لك بعد ما المدرس يصحّح.</p>'}
-    <p class="muted" style="color:#cbd5e1;margin-top:16px">متقفلش الصفحة قبل ما تتأكد إن الرسالة دي ظهرت.</p>`);
+    ${showScore ? `<div class="score-box"><b>${score}</b><span>من ${max}</span></div>`
+                : '<p class="muted light">الدرجة هتظهر لك بعد ما المدرس يصحّح.</p>'}
+    <p class="muted light" style="margin-top:14px">تقدر تقفل الصفحة دلوقتي بأمان.</p>`);
 }
 
-function showTaken(a) {
-  const statusTxt = {
+function blocked(a) {
+  state.finished = true;
+  disarm(); stopTimer();
+  const map = {
     submitted: 'سلّمت الامتحان قبل كده.',
     locked: 'الامتحان اتقفل لأنك خرجت من الصفحة.',
     auto_submitted: 'الوقت خلص والامتحان اتسلّم تلقائيًا.',
     in_progress: 'الامتحان بدأ قبل كده ومش مسموح تدخل تاني.'
-  }[a.status] || 'مش مسموح تدخل الامتحان تاني.';
-  const showScore = exam && exam.showScore !== false && a.score != null;
-  appEl.innerHTML = `<div class="card" style="text-align:center">
-      <div style="font-size:44px">🔒</div>
-      <h1>محاولة واحدة بس</h1>
-      <p class="muted">${esc(statusTxt)}</p>
-      <p class="muted">كل جهاز بياخد محاولة واحدة، حتى لو غيّرت اسمك.</p>
-      ${showScore ? `<p style="font-size:20px;margin:14px 0"><b>درجتك: ${a.score} من ${a.maxScore}</b></p>`
-                  : '<p class="muted">الدرجة بتظهر بعد تصحيح المدرس.</p>'}
-    </div>`;
+  };
+  const msg = map[a && a.status] || 'مش مسموح تدخل الامتحان تاني.';
+  const showScore = state.exam && state.exam.show_score !== false && a && a.score != null;
+  appEl.innerHTML = `<div class="card center" style="margin-top:10vh">
+    <div class="big-emoji">🔒</div>
+    <h1>محاولة واحدة بس</h1>
+    <p class="muted">${esc(msg)}</p>
+    <p class="muted small">كل جهاز بياخد محاولة واحدة، حتى لو غيّرت اسمك.</p>
+    ${showScore ? `<div class="score-box"><b>${esc(a.score)}</b><span>من ${esc(a.max_score ?? '')}</span></div>`
+                : '<p class="muted">الدرجة بتظهر بعد تصحيح المدرس.</p>'}
+  </div>`;
 }
 
-init();
+boot();
