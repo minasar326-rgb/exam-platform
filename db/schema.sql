@@ -18,8 +18,12 @@ create table if not exists public.exams (
   duration_minutes int not null default 60 check (duration_minutes between 1 and 600),
   is_open boolean not null default true,
   show_score boolean not null default true,
+  shuffle_questions boolean not null default false,
+  shuffle_options boolean not null default false,
   created_at timestamptz not null default now()
 );
+alter table public.exams add column if not exists shuffle_questions boolean not null default false;
+alter table public.exams add column if not exists shuffle_options boolean not null default false;
 
 create table if not exists public.questions (
   id uuid primary key default gen_random_uuid(),
@@ -197,8 +201,11 @@ begin
   select jsonb_agg(jsonb_build_object(
            'id', q.id, 'type', q.type, 'prompt', q.prompt,
            'image_url', q.image_url, 'pdf_url', q.pdf_url,
-           'options', q.options, 'points', q.points, 'position', q.position)
-         order by q.position, q.created_at)
+           'options', case when e.shuffle_options and q.options is not null and jsonb_typeof(q.options) = 'array'
+                           then (select jsonb_agg(o order by random()) from jsonb_array_elements(q.options) o)
+                           else q.options end,
+           'points', q.points, 'position', q.position)
+         order by case when e.shuffle_questions then random() else 0 end, q.position, q.created_at)
     into qs
     from public.questions q where q.exam_id = e.id;
 
