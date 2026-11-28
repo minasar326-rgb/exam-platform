@@ -35,3 +35,17 @@
 .admin-body .card p.muted:only-child{background:linear-gradient(90deg,#eef2f6 25%,#f8fafc 50%,#eef2f6 75%);background-size:600px 100%;animation:shimmer 1.2s infinite linear;border-radius:8px;color:transparent;min-height:18px;max-width:240px}
 .admin-body #userbox{animation:fade .6s .2s both}
 @media (prefers-reduced-motion:reduce){.admin-body *,.admin-body *::before{animation:none !important;transition:none !important}}
+
+/* mobile app layout */
+html,body{overflow-x:hidden}
+.admin-body .topbar .wrap{gap:8px;flex-wrap:nowrap}
+.admin-body #installApp{white-space:nowrap;padding:7px 11px;font-size:13px}
+@media (max-width:640px){
+  .admin-body #useremail{display:none}
+  .admin-body .brand span:last-child{font-size:15px;white-space:nowrap}
+  .admin-body #root{padding:12px}
+  .admin-body #root .btn.sm{padding:8px 11px}
+  .admin-body .card{padding:14px}
+  .admin-body table{min-width:560px}
+  .admin-body .review-stats .stat b{font-size:17px}
+}
