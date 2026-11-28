@@ -300,3 +300,23 @@ $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') e.ta
 init();
 
 function ask(msg){return new Promise(res=>{const o=document.createElement('div');o.className='overlay';o.style.zIndex=200;o.style.background='rgba(15,23,42,.6)';o.innerHTML='<div class="box" style="background:#fff;color:#12212e;border-radius:18px;padding:22px;max-width:380px"><p style="color:#12212e;font-weight:700;font-size:16px;line-height:1.8">'+String(msg).replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</p><div style="display:flex;gap:8px"><button class="btn" id="aY" style="flex:1">تأكيد</button><button class="btn ghost" id="aN" style="flex:1">إلغاء</button></div></div>';document.body.appendChild(o);o.querySelector('#aY').onclick=()=>{o.remove();res(true)};o.querySelector('#aN').onclick=()=>{o.remove();res(false)};});}
+
+// accessibility: link every label/control and name unlabeled controls
+(function () {
+  let n = 0;
+  const fix = () => {
+    document.querySelectorAll('label').forEach(l => {
+      if (l.htmlFor) return;
+      let el = l.nextElementSibling;
+      while (el && !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) { const f = el.querySelector && el.querySelector('input,select,textarea'); if (f) { el = f; break; } el = el.nextElementSibling; }
+      if (!el && l.parentElement) el = l.parentElement.querySelector('input,select,textarea');
+      if (el) { if (!el.id) el.id = 'f' + (++n); l.htmlFor = el.id; }
+    });
+    document.querySelectorAll('input,select,textarea').forEach(c => {
+      if (c.type === 'hidden' || c.getAttribute('aria-label') || (c.id && document.querySelector('label[for="' + c.id + '"]'))) return;
+      c.setAttribute('aria-label', c.placeholder || c.dataset.o && 'اختيار' || c.name || 'حقل');
+    });
+  };
+  new MutationObserver(fix).observe(document.body, { childList: true, subtree: true });
+  fix();
+})();
