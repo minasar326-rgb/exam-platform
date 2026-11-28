@@ -1,0 +1,37 @@
+/* Teacher-side animations only (loaded by admin.html, never by exam.html) */
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes pop{from{opacity:0;transform:scale(.94) translateY(10px)}to{opacity:1;transform:none}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes slideIn{from{opacity:0;transform:translateY(-16px)}to{opacity:1;transform:none}}
+@keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+@keyframes shimmer{0%{background-position:-300px 0}100%{background-position:300px 0}}
+@keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.admin-body .topbar{animation:slideIn .45s ease both}
+.admin-body .logo{transition:transform .4s cubic-bezier(.3,1.6,.5,1)}
+.admin-body .brand:hover .logo{transform:rotate(-12deg) scale(1.1)}
+.admin-body #root>*{animation:rise .5s cubic-bezier(.2,.8,.2,1) both}
+.admin-body #root>*:nth-child(2){animation-delay:.06s}.admin-body #root>*:nth-child(3){animation-delay:.12s}
+.admin-body #root>*:nth-child(4){animation-delay:.18s}.admin-body #root>*:nth-child(5){animation-delay:.24s}
+.admin-body .card{transition:transform .25s ease,box-shadow .25s ease}
+.admin-body #root .card:hover{transform:translateY(-3px);box-shadow:0 14px 34px rgba(16,24,40,.12)}
+.admin-body .card .card{animation:rise .5s both}
+.admin-body .btn{transition:transform .18s ease,box-shadow .18s ease,filter .18s ease,background .18s}
+.admin-body .btn:hover:not([disabled]){transform:translateY(-2px);filter:brightness(1.06)}
+.admin-body .btn:active{transform:scale(.96)}
+.admin-body .chip{animation:pop .4s both}
+.admin-body .big-emoji{display:inline-block;animation:floaty 3s ease-in-out infinite}
+.admin-body .review-stats .stat{animation:pop .5s both;transition:transform .2s}
+.admin-body .review-stats .stat:nth-child(2){animation-delay:.08s}.admin-body .review-stats .stat:nth-child(3){animation-delay:.16s}
+.admin-body .review-stats .stat:hover{transform:translateY(-3px)}
+.admin-body tbody tr{animation:rise .4s both;transition:background .2s}
+.admin-body tbody tr:hover{background:#f0fdfa}
+.admin-body tbody tr:nth-child(1){animation-delay:.05s}.admin-body tbody tr:nth-child(2){animation-delay:.1s}.admin-body tbody tr:nth-child(3){animation-delay:.15s}.admin-body tbody tr:nth-child(4){animation-delay:.2s}.admin-body tbody tr:nth-child(5){animation-delay:.25s}
+.admin-body .review-row{animation:rise .4s both;transition:transform .2s,border-color .2s}
+.admin-body .review-row:hover{transform:translateX(-4px);border-color:#99f6e4}
+.admin-body #modal:not(.hidden){animation:fade .25s both}
+.admin-body #modal:not(.hidden) .box{animation:pop .35s cubic-bezier(.2,.9,.3,1.2) both}
+.admin-body .notice{animation:slideIn .35s both}
+.admin-body input:focus,.admin-body textarea:focus,.admin-body select:focus{transition:box-shadow .2s,border-color .2s}
+.admin-body .card p.muted:only-child{background:linear-gradient(90deg,#eef2f6 25%,#f8fafc 50%,#eef2f6 75%);background-size:600px 100%;animation:shimmer 1.2s infinite linear;border-radius:8px;color:transparent;min-height:18px;max-width:240px}
+.admin-body #userbox{animation:fade .6s .2s both}
+@media (prefers-reduced-motion:reduce){.admin-body *,.admin-body *::before{animation:none !important;transition:none !important}}
