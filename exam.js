@@ -456,6 +456,29 @@ async function submit(reason) {
 }
 
 /* ---------- done: funny beat, then the celebration ---------- */
+const SQUIRREL = `<svg class="sq" viewBox="0 0 200 220" width="190" height="209" aria-hidden="true">
+  <ellipse class="sq-shadow" cx="100" cy="212" rx="48" ry="7" fill="rgba(0,0,0,.35)"/>
+  <g class="sq-all">
+    <g class="sq-tail"><path d="M70 170 C10 175 0 100 38 70 C60 52 52 20 80 18 C70 40 90 52 82 80 C98 110 90 150 70 170Z" fill="#c2692a"/><path d="M62 160 C28 160 22 108 48 86 C58 76 60 60 72 48 C70 66 80 78 74 96 C84 118 78 146 62 160Z" fill="#e08a45"/></g>
+    <g class="sq-legl"><rect x="86" y="170" width="16" height="34" rx="8" fill="#a8551f"/><ellipse cx="92" cy="206" rx="14" ry="6" fill="#7a3b12"/></g>
+    <g class="sq-legr"><rect x="112" y="170" width="16" height="34" rx="8" fill="#a8551f"/><ellipse cx="124" cy="206" rx="14" ry="6" fill="#7a3b12"/></g>
+    <ellipse cx="108" cy="140" rx="40" ry="48" fill="#c2692a"/>
+    <ellipse cx="116" cy="148" rx="24" ry="34" fill="#f4d3a8"/>
+    <g class="sq-armr"><rect x="138" y="116" width="14" height="40" rx="7" fill="#a8551f"/><circle cx="147" cy="158" r="8" fill="#7a3b12"/></g>
+    <g class="sq-arml"><rect x="66" y="116" width="14" height="40" rx="7" fill="#a8551f"/><circle cx="73" cy="158" r="8" fill="#7a3b12"/></g>
+    <g class="sq-head">
+      <path d="M78 62 L84 28 L102 54Z" fill="#a8551f"/><path d="M138 62 L132 28 L114 54Z" fill="#a8551f"/>
+      <ellipse cx="108" cy="82" rx="38" ry="34" fill="#c2692a"/>
+      <ellipse cx="108" cy="94" rx="24" ry="18" fill="#f4d3a8"/>
+      <circle cx="94" cy="78" r="7" fill="#fff"/><circle cx="122" cy="78" r="7" fill="#fff"/>
+      <circle class="sq-eye" cx="95" cy="79" r="3.6" fill="#1b1209"/><circle class="sq-eye" cx="123" cy="79" r="3.6" fill="#1b1209"/>
+      <ellipse cx="108" cy="90" rx="5" ry="3.6" fill="#3a1f0d"/>
+      <path d="M96 97 Q108 112 120 97 Q108 104 96 97Z" fill="#7a2410"/>
+      <rect x="103" y="98" width="5" height="8" rx="1.5" fill="#fff"/><rect x="109" y="98" width="5" height="8" rx="1.5" fill="#fff"/>
+    </g>
+  </g>
+</svg>`;
+
 const FUNNY = [
   'ثانية واحدة… بنلمّ الورق من الأرض 🤭',
   'الإجابات راحت للمدرس… ربنا يستر 🤲',
@@ -468,11 +491,11 @@ const FUNNY = [
 function showDone(reason, res) {
   if (reason !== 'manual') return congrats(reason, res);
   overlay(`<div class="done-stage1">
-      <div class="ring"></div>
+      ${SQUIRREL}
       <p class="funny">${esc(FUNNY[Math.floor(Math.random() * FUNNY.length)])}</p>
       <p class="muted light small">بنجهّز نتيجتك…</p>
     </div>`);
-  setTimeout(() => congrats(reason, res), 2300);
+  setTimeout(() => congrats(reason, res), 4500);
 }
 
 function congrats(reason, res) {
