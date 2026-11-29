@@ -1,6 +1,8 @@
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { PostgrestClient } from './vendor/supabase-rpc.js';
 
-const sb = createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
+const sb = new PostgrestClient(window.SUPABASE_URL + '/rest/v1', {
+  headers: { apikey: window.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + window.SUPABASE_ANON_KEY }
+});
 
 const appEl = document.getElementById('app');
 const overlayEl = document.getElementById('overlay');
@@ -127,7 +129,7 @@ async function start() {
   renderExam();
   startTimer();
   armAntiCheat();
-  state.hbId = setInterval(heartbeat, 20000);
+  state.hbId = setInterval(heartbeat, 60000);
 }
 
 /* ---------- exam screen ---------- */
@@ -151,9 +153,10 @@ function renderExam() {
   </footer>`;
   renderPalette();
   renderQuestion();
-  document.getElementById('prev').onclick = () => { if (state.index > 0) { state.index--; renderQuestion(); renderPalette(); } };
+  document.getElementById('prev').onclick = () => { if (state.index > 0) { flushAnswers(); state.index--; renderQuestion(); updatePalette(); } };
   document.getElementById('next').onclick = () => {
-    if (state.index < total - 1) { state.index++; renderQuestion(); renderPalette(); }
+    flushAnswers();
+    if (state.index < total - 1) { state.index++; renderQuestion(); updatePalette(); }
     else renderReview();
   };
 }
@@ -161,17 +164,24 @@ function renderExam() {
 function renderPalette() {
   const pal = document.getElementById('palette');
   if (!pal) return;
-  pal.innerHTML = state.questions.map((q, i) => {
-    const answered = isAnswered(q.id);
-    const cls = ['pchip'];
-    if (i === state.index) cls.push('cur');
-    if (answered) cls.push('done');
-    if (state.flags.has(q.id)) cls.push('flag');
-    return `<button class="${cls.join(' ')}" data-i="${i}">${i + 1}</button>`;
-  }).join('');
+  pal.innerHTML = state.questions.map((q, i) => `<button class="pchip" data-i="${i}">${i + 1}</button>`).join('');
   pal.querySelectorAll('[data-i]').forEach(b => b.onclick = () => {
-    state.index = Number(b.dataset.i); renderQuestion(); renderPalette();
+    flushAnswers();
+    state.index = Number(b.dataset.i); renderQuestion(); updatePalette();
   });
+  updatePalette();
+}
+
+function updatePalette() {
+  const pal = document.getElementById('palette');
+  if (!pal) return;
+  const chips = pal.children;
+  for (let i = 0; i < chips.length && i < state.questions.length; i++) {
+    const q = state.questions[i];
+    chips[i].classList.toggle('cur', i === state.index);
+    chips[i].classList.toggle('done', isAnswered(q.id));
+    chips[i].classList.toggle('flag', state.flags.has(q.id));
+  }
   const bar = document.getElementById('bar');
   if (bar) bar.style.width = Math.round(state.questions.filter(q => isAnswered(q.id)).length / (state.questions.length || 1) * 100) + '%';
 }
@@ -222,31 +232,49 @@ function renderQuestion() {
     <div class="saved" id="saved"></div>`;
 
   area.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => {
-    setAnswer(q.id, b.dataset.opt);
-    renderQuestion(); renderPalette();
+    setAnswer(q.id, b.dataset.opt, true);
+    area.querySelectorAll('[data-opt]').forEach(x => {
+      const sel = x === b;
+      x.classList.toggle('sel', sel);
+      const mark = x.querySelector('.choice-mark');
+      if (mark) mark.textContent = sel ? '✓' : '';
+    });
+    updatePalette();
   });
   const fill = document.getElementById('fillIn');
-  if (fill) fill.oninput = () => { setAnswer(q.id, fill.value); renderPalette(); };
+  if (fill) fill.oninput = () => { setAnswer(q.id, fill.value); updatePalette(); };
   const essay = document.getElementById('essayIn');
-  if (essay) essay.oninput = () => { setAnswer(q.id, essay.value); renderPalette(); };
+  if (essay) essay.oninput = () => { setAnswer(q.id, essay.value); updatePalette(); };
   document.getElementById('flagBtn').onclick = () => {
+    const fb = document.getElementById('flagBtn');
     if (state.flags.has(q.id)) state.flags.delete(q.id); else state.flags.add(q.id);
-    renderQuestion(); renderPalette();
+    fb.classList.toggle('on', state.flags.has(q.id));
+    fb.textContent = state.flags.has(q.id) ? '🚩 متعلّم للمراجعة' : '⚐ علّم للمراجعة';
+    updatePalette();
   };
 }
 
 let saveTimer = null;
-function setAnswer(qid, value) {
+const pendingSaves = new Map();
+function setAnswer(qid, value, fast) {
   state.answers[qid] = value;
+  pendingSaves.set(qid, value);
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => {
-    const { error } = await sb.rpc('save_answer', {
-      p_attempt: state.attemptId, p_device: state.device, p_question: qid, p_value: value
+  saveTimer = setTimeout(flushAnswers, fast ? 400 : 1500);
+}
+async function flushAnswers() {
+  clearTimeout(saveTimer);
+  if (!pendingSaves.size || !state.attemptId || state.finished) return;
+  const batch = Object.fromEntries(pendingSaves);
+  pendingSaves.clear();
+  try {
+    const { error } = await sb.rpc('save_answers', {
+      p_attempt: state.attemptId, p_device: state.device, p_answers: batch
     });
     const el = document.getElementById('saved');
-    if (el) { el.textContent = error ? '' : 'تم حفظ إجابتك ✓'; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 1600); }
-    if (error) console.warn(error);
-  }, 350);
+    if (el && !error) { el.textContent = 'تم حفظ إجابتك ✓'; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 1600); }
+    if (error) { console.warn(error); for (const k in batch) pendingSaves.set(k, batch[k]); saveTimer = setTimeout(flushAnswers, 2500); }
+  } catch (e) { console.warn(e); for (const k in batch) pendingSaves.set(k, batch[k]); saveTimer = setTimeout(flushAnswers, 2500); }
 }
 
 /* ---------- review ---------- */
@@ -290,6 +318,7 @@ function renderReview() {
     const msg = unanswered ? `فاضل ${unanswered} سؤال مش مجاوب. تسلّم برضه؟` : 'متأكد إنك عايز تسلّم؟ مش هتقدر تعدّل بعد كده.';
     if (await ask(msg)) submit('manual');
   };
+  flushAnswers();
 }
 
 
@@ -348,6 +377,7 @@ async function lock(reason) {
   state.finished = true;
   disarm(); stopTimer();
   if (state.hbId) clearInterval(state.hbId);
+  await flushAnswers();
   overlay(`
     <div class="big-emoji">🔒</div>
     <h2>الامتحان اتقفل</h2>
@@ -363,9 +393,10 @@ async function lock(reason) {
 /* ---------- submit / done ---------- */
 async function submit(reason) {
   if (state.finished) return;
-  state.finished = true;
   disarm(); stopTimer();
   if (state.hbId) clearInterval(state.hbId);
+  await flushAnswers();
+  state.finished = true;
   let res = null;
   try {
     const { data } = await sb.rpc('submit_attempt', { p_attempt: state.attemptId, p_device: state.device, p_reason: reason });
