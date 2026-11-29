@@ -57,6 +57,7 @@ $('#logout').onclick = async () => { await sb.auth.signOut(); location.hash = ''
 window.addEventListener('hashchange', () => { if ($('#userbox') && !$('#userbox').classList.contains('hidden')) route(); });
 function route() {
   const h = location.hash.replace(/^#\/?/, '').split('/');
+  if (h[0] === 'trash') return trashView();
   if (h[0] === 'exam' && h[1]) return h[2] === 'results' ? resultsView(h[1]) : examView(h[1]);
   return listView();
 }
@@ -80,14 +81,29 @@ async function exportWord(ex, at) {
 }
 
 // ---------- exams list ----------
+let curSection = localStorage.getItem('exam_section') || 's1';
 async function listView() {
   root.innerHTML = '<div class="card"><p class="muted">جاري التحميل…</p></div>';
-  const { data: exams, error } = await sb.from('exams').select('*').order('created_at', { ascending: false });
+  const [{ data: sections }, { data: allExams, error }, { data: att }] = await Promise.all([
+    sb.from('sections').select('*').order('id'),
+    sb.from('exams').select('*').order('created_at', { ascending: false }),
+    sb.from('attempts').select('exam_id,status')
+  ]);
   if (error) return root.innerHTML = `<div class="notice err">${esc(error.message)}</div>`;
-  const { data: att } = await sb.from('attempts').select('exam_id,status');
+  const secs = sections && sections.length ? sections : [{ id: 's1', name: 'القسم الأول' }, { id: 's2', name: 'القسم الثاني' }];
+  if (!secs.some(s => s.id === curSection)) curSection = secs[0].id;
+  const live = (allExams || []).filter(e => !e.deleted_at);
+  const trashed = (allExams || []).filter(e => e.deleted_at);
+  const exams = live.filter(e => (e.section_id || 's1') === curSection);
   const cnt = {}; (att || []).forEach(a => cnt[a.exam_id] = (cnt[a.exam_id] || 0) + 1);
-  root.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 14px">
-      <h1 style="margin:0">امتحاناتي</h1><div style="display:flex;gap:8px"><button id="bk" class="btn ghost">⬇ نسخة احتياطية</button><button id="new" class="btn">＋ امتحان جديد</button></div></div>
+  const secName = secs.find(s => s.id === curSection)?.name || '';
+  root.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 14px;flex-wrap:wrap;gap:8px">
+      <h1 style="margin:0">امتحاناتي</h1><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="trash" class="btn ghost">🗑 المهملات${trashed.length ? ' (' + trashed.length + ')' : ''}</button><button id="bk" class="btn ghost">⬇ نسخة احتياطية</button><button id="new" class="btn">＋ امتحان جديد</button></div></div>
+    <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;align-items:center">
+      ${secs.map(s => `<button class="btn ${s.id === curSection ? '' : 'ghost'} sm" data-sec="${s.id}" style="border-radius:999px">${esc(s.name)}</button>`).join('')}
+      <button id="rensec" class="btn ghost sm" title="إعادة تسمية القسم الحالي">✏️ تسمية القسم</button>
+    </div>
+    <p class="muted small" style="margin:0 0 10px">امتحانات «${esc(secName)}» منفصلة تماماً عن الأقسام التانية: أسئلتها وروابطها ونتائجها لوحدها.</p>
     ${exams.length ? exams.map(e => `<div class="card" style="margin-bottom:12px">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
         <div><h3 style="margin:0 0 4px">${esc(e.title)}</h3>
@@ -99,16 +115,25 @@ async function listView() {
           <button class="btn ghost sm" data-res="${e.id}">النتائج</button>
           <button class="btn ghost sm" data-word="${e.id}">⬇ Word</button>
           <button class="btn ghost sm" data-copy="${e.token}">نسخ رابط الطلاب</button></div></div></div>`).join('')
-      : '<div class="card center"><div class="big-emoji">📝</div><p class="muted">لا توجد امتحانات بعد. اضغط "امتحان جديد".</p></div>'}`;
+      : '<div class="card center"><div class="big-emoji">📝</div><p class="muted">لا توجد امتحانات في هذا القسم بعد. اضغط "امتحان جديد".</p></div>'}`;
+  $('#trash').onclick = () => location.hash = '#/trash';
+  root.querySelectorAll('[data-sec]').forEach(b => b.onclick = () => { curSection = b.dataset.sec; localStorage.setItem('exam_section', curSection); listView(); });
+  $('#rensec').onclick = async () => {
+    const nn = prompt('اسم القسم الحالي:', secName);
+    if (!nn || !nn.trim() || nn.trim() === secName) return;
+    const { error: e2 } = await sb.from('sections').update({ name: nn.trim() }).eq('id', curSection);
+    if (e2) return toast(e2.message, true);
+    toast('تمت إعادة التسمية ✓'); listView();
+  };
   $('#bk').onclick = async () => {
     const [q, a2] = await Promise.all([sb.from('questions').select('*'), sb.from('attempts').select('*')]);
     if (q.error || a2.error) return toast('تعذر تجهيز النسخة', true);
-    const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), exams, questions: q.data, attempts: a2.data }, null, 1)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), sections: secs, exams: allExams, questions: q.data, attempts: a2.data }, null, 1)], { type: 'application/json' });
     const el = document.createElement('a'); el.href = URL.createObjectURL(blob); el.download = 'exam-backup-' + new Date().toISOString().slice(0, 10) + '.json'; el.click();
     toast('تم تنزيل النسخة الاحتياطية ✓');
   };
   $('#new').onclick = async () => {
-    const { data, error } = await sb.from('exams').insert({ title: 'امتحان جديد', token: token(), duration_minutes: 30 }).select().single();
+    const { data, error } = await sb.from('exams').insert({ title: 'امتحان جديد', token: token(), duration_minutes: 30, section_id: curSection }).select().single();
     if (error) return toast(error.message, true);
     location.hash = '#/exam/' + data.id;
   };
@@ -118,11 +143,51 @@ async function listView() {
   root.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => copy(link(b.dataset.copy)));
 }
 
+// ---------- trash ----------
+async function trashView() {
+  root.innerHTML = '<div class="card"><p class="muted">جاري التحميل…</p></div>';
+  const [{ data: allExams }, { data: delQs }] = await Promise.all([
+    sb.from('exams').select('*').not('deleted_at', 'is', null).order('deleted_at', { ascending: false }),
+    sb.from('questions').select('*').not('deleted_at', 'is', null).order('deleted_at', { ascending: false })
+  ]);
+  const exams = allExams || [];
+  const qs = delQs || [];
+  const examTitle = {};
+  const { data: allE } = await sb.from('exams').select('id,title');
+  (allE || []).forEach(e => examTitle[e.id] = e.title);
+  root.innerHTML = `<p><a href="#/exams">→ كل الامتحانات</a></p>
+  <div style="display:flex;align-items:center;gap:10px;margin:6px 0 6px"><h1 style="margin:0">المهملات</h1></div>
+  <p class="muted small">مفيش حاجة بتتمسح من نفسها أبداً. أي حاجة هنا محفوظة وتقدر ترجعها في أي وقت بضغطة.</p>
+  <div class="card"><h2>امتحانات محذوفة (${exams.length})</h2>
+    ${exams.length ? exams.map(e => `<div class="review-row" style="margin-bottom:8px"><span class="rnum">🗑</span>
+      <div style="flex:1;min-width:0"><div style="font-weight:700">${esc(e.title)}</div><span class="chip gray">اتحذف: ${fmt(e.deleted_at)}</span></div>
+      <button class="btn sm" data-re="${e.id}">استرجاع</button></div>`).join('')
+      : '<p class="muted">فاضية.</p>'}</div>
+  <div class="card"><h2>أسئلة محذوفة (${qs.length})</h2>
+    ${qs.length ? qs.map(q => `<div class="review-row" style="margin-bottom:8px"><span class="rnum">🗑</span>
+      <div style="flex:1;min-width:0"><div style="font-weight:700;overflow:hidden;text-overflow:ellipsis">${esc(q.prompt || '(بدون نص)')}</div>
+      <span class="chip gray">${TYPE[q.type] || q.type}</span> <span class="chip gray">من امتحان: ${esc(examTitle[q.exam_id] || '—')}</span></div>
+      <button class="btn sm" data-rq="${q.id}">استرجاع</button></div>`).join('')
+      : '<p class="muted">فاضية.</p>'}</div>`;
+  root.querySelectorAll('[data-re]').forEach(b => b.onclick = async () => {
+    const { error } = await sb.from('exams').update({ deleted_at: null }).eq('id', b.dataset.re);
+    if (error) return toast(error.message, true);
+    toast('تم الاسترجاع ✓'); trashView();
+  });
+  root.querySelectorAll('[data-rq]').forEach(b => b.onclick = async () => {
+    const { error } = await sb.from('questions').update({ deleted_at: null }).eq('id', b.dataset.rq);
+    if (error) return toast(error.message, true);
+    toast('تم الاسترجاع ✓'); trashView();
+  });
+}
+
 // ---------- exam editor ----------
 async function examView(id) {
+  // keep whatever the teacher typed in the exam form across re-renders
+  const prev = $('#t') ? { t: $('#t').value, d: $('#d').value, m: $('#m').value, o: $('#o').value, sq: $('#sq').value, so: $('#so').value, s: $('#s').value } : null;
   root.innerHTML = '<div class="card"><p class="muted">جاري التحميل…</p></div>';
   const { data: ex } = await sb.from('exams').select('*').eq('id', id).single();
-  const { data: qs } = await sb.from('questions').select('*').eq('exam_id', id).order('position');
+  const { data: qs } = await sb.from('questions').select('*').eq('exam_id', id).is('deleted_at', null).order('position');
   if (!ex) return root.innerHTML = '<div class="notice err">الامتحان غير موجود</div>';
   const L = link(ex.token);
   root.innerHTML = `<p><a href="#/exams">→ كل الامتحانات</a></p>
@@ -135,7 +200,7 @@ async function examView(id) {
     <div><label>ترتيب الاختيارات</label><select id="so"><option value="false" ${!ex.shuffle_options ? 'selected' : ''}>ثابت</option><option value="true" ${ex.shuffle_options ? 'selected' : ''}>عشوائي لكل طالب</option></select></div>
     <div><label>إظهار الدرجة للطالب</label><select id="s"><option value="true" ${ex.show_score ? 'selected' : ''}>نعم</option><option value="false" ${!ex.show_score ? 'selected' : ''}>لا</option></select></div></div>
     <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap"><button id="save" class="btn">حفظ</button>
-    <button id="res" class="btn ghost">النتائج</button><button id="del" class="btn danger">حذف الامتحان</button></div></div>
+    <button id="res" class="btn ghost">النتائج</button><button id="del" class="btn danger">🗑 نقل للمهملات</button></div></div>
   <div class="card"><h2>رابط الطلاب</h2><p class="muted small">هذا الرابط يفتح الامتحان فقط. كل جهاز يدخل مرة واحدة.</p>
     <input type="text" dir="ltr" readonly value="${esc(L)}" onclick="this.select()"><div style="margin-top:10px"><button id="cp" class="btn">نسخ الرابط</button></div></div>
   <div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">الأسئلة (${qs.length})</h2><button id="addq" class="btn sm">＋ سؤال</button></div>
@@ -144,6 +209,7 @@ async function examView(id) {
       <span class="chip gray">${TYPE[q.type]}</span> <span class="chip gray">${q.points} درجة</span>${q.image_url ? ' <span class="chip gray">🖼</span>' : ''}${q.pdf_url ? ' <span class="chip gray">📄</span>' : ''}</div>
       <button class="btn ghost sm" data-up="${q.id}">↑</button><button class="btn ghost sm" data-dn="${q.id}">↓</button>
       <button class="btn ghost sm" data-eq="${q.id}">تعديل</button></div>`).join('') || '<p class="muted">لا توجد أسئلة.</p>'}</div></div>`;
+  if (prev) { $('#t').value = prev.t; $('#d').value = prev.d; $('#m').value = prev.m; $('#o').value = prev.o; $('#sq').value = prev.sq; $('#so').value = prev.so; $('#s').value = prev.s; }
   $('#cp').onclick = () => copy(L);
   $('#res').onclick = () => location.hash = '#/exam/' + id + '/results';
   $('#save').onclick = async () => {
@@ -151,9 +217,10 @@ async function examView(id) {
     toast(error ? error.message : 'تم الحفظ ✓', !!error);
   };
   $('#del').onclick = async () => {
-    if (!await ask('تحذير: حذف الامتحان هيمسح كل أسئلته وكل محاولات الطلاب ودرجاتهم نهائيًا ومفيش رجوع. متأكد؟')) return; if (!await ask('تأكيد أخير: مسح "' + ex.title + '" نهائيًا؟')) return;
-    const { error } = await sb.from('exams').delete().eq('id', id);
-    if (error) return toast(error.message, true); location.hash = '#/exams';
+    if (!await ask('نقل "' + ex.title + '" للمهملات؟ الأسئلة والنتائج والدرجات كلها تفضل محفوظة، وتقدر ترجع الامتحان في أي وقت من صفحة المهملات. لينك الطلاب هيقف لحد ما ترجعه.')) return;
+    const { error } = await sb.from('exams').update({ deleted_at: new Date().toISOString() }).eq('id', id);
+    if (error) return toast(error.message, true);
+    toast('اتنقل للمهملات ✓'); location.hash = '#/exams';
   };
   $('#addq').onclick = () => qModal(id, null, qs.length);
   root.querySelectorAll('[data-eq]').forEach(b => b.onclick = () => qModal(id, qs.find(q => q.id === b.dataset.eq), qs.length));
@@ -192,7 +259,7 @@ function qModal(examId, q, count) {
     if ($('#rmi')) $('#rmi').onclick = () => { sync(); st.image_url = null; draw(); };
     if ($('#rmp')) $('#rmp').onclick = () => { sync(); st.pdf_url = null; draw(); };
     $('#cx').onclick = () => m.classList.add('hidden');
-    if ($('#dq')) $('#dq').onclick = async () => { if (!await ask('حذف السؤال؟')) return; await sb.from('questions').delete().eq('id', q.id); m.classList.add('hidden'); examView(examId); };
+    if ($('#dq')) $('#dq').onclick = async () => { if (!await ask('نقل السؤال للمهملات؟ تقدر ترجعه في أي وقت.')) return; await sb.from('questions').update({ deleted_at: new Date().toISOString() }).eq('id', q.id); m.classList.add('hidden'); examView(examId); };
     $('#sv').onclick = save;
   };
   function sync() {
