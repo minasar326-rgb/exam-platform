@@ -10,7 +10,7 @@ const token = (new URLSearchParams(location.search).get('t') || '').trim();
 
 const state = {
   exam: null, questions: [], index: 0, answers: {}, flags: new Set(),
-  attemptId: null, device: null, deadline: 0, skew: 0,
+  attemptId: null, device: null, deadline: 0, skew: 0, name: '',
   timerId: null, hbId: null, armed: false, finished: false, screen: 'loading'
 };
 
@@ -97,29 +97,49 @@ function renderIntro() {
       <li>الوقت بيبدأ أول ما تدوس «ابدأ» ومش بيتوقف.</li>
       <li>إجاباتك بتتحفظ أول بأول، وتقدر تعلّم أي سؤال للمراجعة قبل التسليم.</li>
     </ul>
-    <label for="name">اسمك</label>
-    <input id="name" type="text" autocomplete="name" placeholder="اكتب اسمك بالكامل" enterkeyhint="done">
+    <label for="name">اسمك <span class="req">*</span></label>
+    <input id="name" type="text" autocomplete="name" placeholder="اكتب اسمك بالكامل" enterkeyhint="done" maxlength="80" required>
+    <p id="nameErr" class="notice err" style="display:none;margin:8px 0 0">لازم تكتب اسمك قبل ما تبدأ الامتحان.</p>
     <button id="start" class="btn block big-btn">ابدأ الامتحان</button>
     <p class="fineprint">بالضغط على «ابدأ» أنت موافق على إن الامتحان بيتقفل لو خرجت من الصفحة.</p>
   </div>`;
   document.getElementById('start').onclick = start;
-  document.getElementById('name').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') start(); });
+  const nameEl = document.getElementById('name');
+  nameEl.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') start(); });
+  nameEl.addEventListener('input', () => {
+    document.getElementById('nameErr').style.display = 'none';
+    nameEl.style.borderColor = '';
+  });
+}
+
+function nameError(msg) {
+  const el = document.getElementById('name');
+  const err = document.getElementById('nameErr');
+  if (err) { if (msg) err.textContent = msg; err.style.display = 'block'; }
+  if (el) { el.style.borderColor = '#f04438'; el.focus(); }
 }
 
 async function start() {
+  const nameEl = document.getElementById('name');
+  const name = (nameEl ? nameEl.value : '').replace(/\s+/g, ' ').trim();
+  if (name.length < 2) return nameError();
   const btn = document.getElementById('start');
   if (btn) { btn.disabled = true; btn.textContent = 'بيبدأ…'; }
-  const name = (document.getElementById('name').value || '').trim();
   const { data, error } = await sb.rpc('start_attempt', {
-    p_token: token, p_device: state.device, p_name: name || 'طالب',
+    p_token: token, p_device: state.device, p_name: name,
     p_ua: (navigator.userAgent || '').slice(0, 300)
   });
   if (error) { console.error(error); return fatal('مش قادر تبدأ', 'حصلت مشكلة وقت بدء الامتحان. جرب تحدّث الصفحة.'); }
   if (!data.ok) {
+    if (data.error === 'name_required') {
+      if (btn) { btn.disabled = false; btn.textContent = 'ابدأ الامتحان'; }
+      return nameError('لازم تكتب اسمك قبل ما تبدأ الامتحان.');
+    }
     if (data.error === 'already_taken') return blocked(data.attempt);
     if (data.error === 'closed') return fatal('الامتحان مقفول', 'الامتحان ده مش مفتوح حاليًا.');
     return fatal('مش قادر تبدأ', 'حاول تاني بعد شوية.');
   }
+  state.name = name;
   state.attemptId = data.attempt_id;
   state.questions = data.questions || [];
   state.skew = new Date(data.server_now).getTime() - Date.now();
@@ -280,7 +300,8 @@ async function flushAnswers() {
 /* ---------- review ---------- */
 function renderReview() {
   state.screen = 'review';
-  const unanswered = state.questions.filter(q => !isAnswered(q.id)).length;
+  const missing = state.questions.filter(q => !isAnswered(q.id));
+  const unanswered = missing.length;
   const flagged = state.questions.filter(q => state.flags.has(q.id)).length;
   appEl.innerHTML = `
   <header class="exam-top">
@@ -306,17 +327,24 @@ function renderReview() {
           <span class="rstate">${fl ? '🚩' : ''} ${ok ? '✓' : '—'}</span></button>`;
       }).join('')}
     </div>
-    ${unanswered ? `<div class="notice warn">فاضل ${unanswered} سؤال من غير إجابة.</div>` : ''}
-    <button class="btn block big-btn" id="submit">تسليم الامتحان</button>
+    ${unanswered ? `<div class="notice warn"><b>لازم تجاوب على كل الأسئلة قبل التسليم.</b>
+      <div style="margin-top:6px">فاضل ${unanswered} سؤال، دوس على رقمه يوديك عليه:
+      <div class="miss-chips">${missing.map(q => `<button class="pchip miss" data-jump="${state.questions.indexOf(q)}">${state.questions.indexOf(q) + 1}</button>`).join('')}</div></div></div>`
+    : `<div class="notice ok">جاوبت على كل الأسئلة. جاهز تسلّم؟</div>`}
+    <button class="btn block big-btn" id="submit" ${unanswered ? 'disabled' : ''}>${unanswered ? `لسه فاضل ${unanswered} سؤال` : 'تسليم الامتحان'}</button>
     <button class="btn ghost block" id="back" style="margin-top:8px">رجوع للأسئلة</button>
   </div>`;
   document.querySelectorAll('.review-row').forEach(b => b.onclick = () => {
     state.index = Number(b.dataset.i); renderExam();
   });
+  document.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => {
+    flushAnswers();
+    state.index = Number(b.dataset.jump); renderExam();
+  });
   document.getElementById('back').onclick = () => { state.index = state.questions.length - 1; renderExam(); };
   document.getElementById('submit').onclick = async () => {
-    const msg = unanswered ? `فاضل ${unanswered} سؤال مش مجاوب. تسلّم برضه؟` : 'متأكد إنك عايز تسلّم؟ مش هتقدر تعدّل بعد كده.';
-    if (await ask(msg)) submit('manual');
+    if (state.questions.some(q => !isAnswered(q.id))) return renderReview();
+    if (await ask('متأكد إنك عايز تسلّم؟ مش هتقدر تعدّل بعد كده.')) submit('manual');
   };
   flushAnswers();
 }
@@ -396,26 +424,132 @@ async function submit(reason) {
   disarm(); stopTimer();
   if (state.hbId) clearInterval(state.hbId);
   await flushAnswers();
-  state.finished = true;
   let res = null;
   try {
     const { data } = await sb.rpc('submit_attempt', { p_attempt: state.attemptId, p_device: state.device, p_reason: reason });
     res = data;
   } catch (e) { console.warn(e); }
+  if (res && res.ok === false && res.error === 'unanswered') {
+    // server refused: something is still blank
+    const left = Number(res.count || 0);
+    for (const q of state.questions) {
+      const v = state.answers[q.id];
+      if (v === undefined || v === null || String(v).trim() === '') { state.answers[q.id] = state.answers[q.id]; }
+    }
+    state.finished = false;
+    state.screen = 'review';
+    startTimer();
+    renderReview();
+    const card = appEl.querySelector('.card');
+    if (card) {
+      const n = document.createElement('div');
+      n.className = 'notice err';
+      n.textContent = left ? `لازم تجاوب على كل الأسئلة. فاضل ${left} سؤال.` : 'لازم تجاوب على كل الأسئلة قبل التسليم.';
+      card.insertBefore(n, card.querySelector('.review-list'));
+    }
+    armAntiCheat();
+    state.hbId = setInterval(heartbeat, 60000);
+    return;
+  }
+  state.finished = true;
   showDone(reason, res);
 }
 
+/* ---------- done: funny beat, then the celebration ---------- */
+const FUNNY = [
+  'ثانية واحدة… بنلمّ الورق من الأرض 🤭',
+  'الإجابات راحت للمدرس… ربنا يستر 🤲',
+  'بنجمع الورق، وبنعدّ تاني، وبنشرب شاي 🍵',
+  'استنى بس… بنشوف إجاباتك بتقول إيه 👀',
+  'خلصت! دلوقتي الشاي دور المدرس ☕',
+  'الورقة طارت من إيدك… ووصلت للمدرس 🏃'
+];
+
 function showDone(reason, res) {
+  if (reason !== 'manual') return congrats(reason, res);
+  overlay(`<div class="done-stage1">
+      <div class="ring"></div>
+      <p class="funny">${esc(FUNNY[Math.floor(Math.random() * FUNNY.length)])}</p>
+      <p class="muted light small">بنجهّز نتيجتك…</p>
+    </div>`);
+  setTimeout(() => congrats(reason, res), 2300);
+}
+
+function congrats(reason, res) {
   const score = res && res.score != null ? res.score : null;
   const max = res && res.max_score != null ? res.max_score : null;
   const showScore = state.exam && state.exam.show_score !== false && score != null;
-  overlay(`
-    <div class="big-emoji">✅</div>
-    <h2>تم تسليم الامتحان</h2>
-    ${reason === 'timeout' ? '<p>الوقت خلص، فاتسلّم الامتحان تلقائيًا.</p>' : ''}
-    ${showScore ? `<div class="score-box"><b>${score}</b><span>من ${max}</span></div>`
-                : '<p class="muted light">الدرجة هتظهر لك بعد ما المدرس يصحّح.</p>'}
-    <p class="muted light" style="margin-top:14px">تقدر تقفل الصفحة دلوقتي بأمان.</p>`);
+  const nm = state.name ? ` يا ${esc(state.name)}` : '';
+  overlay(`<canvas id="fxConfetti" class="fx-confetti" aria-hidden="true"></canvas>
+    <div class="done-wrap">
+      <div class="done-badge">🎉</div>
+      <h2 class="done-title">مبروك${nm}!</h2>
+      <p class="done-sub">تم تسليم الامتحان بنجاح</p>
+      ${reason === 'timeout' ? '<div class="notice info done-note">الوقت خلص، فاتسلّم الامتحان تلقائيًا.</div>' : ''}
+      ${showScore ? `<div class="score-box pop"><b id="scoreNum">0</b><span>من ${esc(max)}</span></div>`
+                : '<p class="muted light done-note">الدرجة هتظهر لك بعد ما المدرس يصحّح.</p>'}
+      <div class="done-row">
+        <span class="done-chip">✓ اتسلّم</span>
+        <span class="done-chip">✓ إجاباتك محفوظة</span>
+      </div>
+      <p class="muted light small" style="margin-top:14px">تقدر تقفل الصفحة دلوقتي بأمان.</p>
+    </div>`);
+  if (showScore) countUp(Number(score));
+  confetti();
+}
+
+function countUp(target) {
+  const el = document.getElementById('scoreNum');
+  if (!el) return;
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce || !isFinite(target)) { el.textContent = String(target); return; }
+  const start = performance.now(), dur = 1100;
+  const step = (t) => {
+    const p = Math.min(1, (t - start) / dur);
+    const eased = 1 - Math.pow(1 - p, 3);
+    const v = target * eased;
+    el.textContent = Number.isInteger(target) ? String(Math.round(v)) : v.toFixed(1);
+    if (p < 1) requestAnimationFrame(step); else el.textContent = String(target);
+  };
+  requestAnimationFrame(step);
+}
+
+function confetti() {
+  const cv = document.getElementById('fxConfetti');
+  if (!cv) return;
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) return;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = cv.clientWidth || window.innerWidth, H = cv.clientHeight || window.innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr; ctx.scale(dpr, dpr);
+  const colors = ['#14b8a6', '#5eead4', '#fbbf24', '#f472b6', '#60a5fa', '#a3e635', '#ffffff'];
+  const parts = [];
+  for (let i = 0; i < 90; i++) {
+    parts.push({
+      x: W * (0.15 + Math.random() * 0.7), y: H * (0.18 + Math.random() * 0.12),
+      vx: (Math.random() - 0.5) * 7, vy: -Math.random() * 7 - 2,
+      s: 4 + Math.random() * 6, rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 0.35,
+      c: colors[(Math.random() * colors.length) | 0], life: 1
+    });
+  }
+  const t0 = performance.now();
+  const frame = (t) => {
+    const dt = Math.min(32, t - t0) / 16;
+    ctx.clearRect(0, 0, W, H);
+    for (const p of parts) {
+      p.vy += 0.22 * dt; p.vx *= 0.995;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+      if (p.y > H * 0.9) p.life -= 0.03 * dt;
+      if (p.life <= 0) continue;
+      ctx.save(); ctx.globalAlpha = Math.max(0, p.life);
+      ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillStyle = p.c;
+      ctx.fillRect(-p.s / 2, -p.s / 2, p.s, p.s * 0.6); ctx.restore();
+    }
+    if (t - t0 < 4200) requestAnimationFrame(frame); else ctx.clearRect(0, 0, W, H);
+  };
+  requestAnimationFrame(frame);
 }
 
 function blocked(a) {
