@@ -208,3 +208,23 @@ td{vertical-align:middle}
 .done-chip{background:rgba(94,234,212,.14);border:1px solid rgba(94,234,212,.4);color:#99f6e4;border-radius:999px;padding:5px 14px;font-size:13px;font-weight:700}
 .done-note{margin:10px 0}
 @media (prefers-reduced-motion:reduce){.ring,.done-badge,.done-wrap,.score-box.pop,.done-stage1{animation:none}}
+
+/* dancing squirrel (self-drawn SVG, no assets) */
+.sq{display:block;margin:0 auto;overflow:visible}
+.sq-all{transform-origin:100px 205px;animation:sqBounce .5s ease-in-out infinite alternate}
+.sq-head{transform-origin:108px 110px;animation:sqHead .5s ease-in-out infinite alternate}
+.sq-tail{transform-origin:72px 165px;animation:sqTail .5s ease-in-out infinite alternate}
+.sq-arml{transform-origin:73px 120px;animation:sqArmL .5s ease-in-out infinite alternate}
+.sq-armr{transform-origin:145px 120px;animation:sqArmR .5s ease-in-out infinite alternate}
+.sq-legl{transform-origin:94px 172px;animation:sqLegL .5s ease-in-out infinite alternate}
+.sq-legr{transform-origin:120px 172px;animation:sqLegR .5s ease-in-out infinite alternate}
+.sq-shadow{transform-origin:100px 212px;animation:sqShadow .5s ease-in-out infinite alternate}
+@keyframes sqBounce{0%{transform:translateY(0) rotate(-7deg)}100%{transform:translateY(-14px) rotate(7deg)}}
+@keyframes sqHead{0%{transform:rotate(12deg)}100%{transform:rotate(-12deg)}}
+@keyframes sqTail{0%{transform:rotate(-14deg)}100%{transform:rotate(16deg)}}
+@keyframes sqArmL{0%{transform:rotate(-150deg)}100%{transform:rotate(-20deg)}}
+@keyframes sqArmR{0%{transform:rotate(20deg)}100%{transform:rotate(150deg)}}
+@keyframes sqLegL{0%{transform:rotate(-14deg)}100%{transform:rotate(18deg)}}
+@keyframes sqLegR{0%{transform:rotate(18deg)}100%{transform:rotate(-14deg)}}
+@keyframes sqShadow{0%{transform:scaleX(1)}100%{transform:scaleX(.7)}}
+@media (prefers-reduced-motion:reduce){.sq-all,.sq-head,.sq-tail,.sq-arml,.sq-armr,.sq-legl,.sq-legr,.sq-shadow{animation:none}}
