@@ -1,5 +1,5 @@
-import { buildDocx } from "./docx-lite.js?v=9";
-import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+import { buildDocx } from "./docx-lite.js?v=10";
+import { createClient } from "./vendor/supabase-full.js";
 const sb = createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
 const $ = (s) => document.querySelector(s);
 const root = $('#root');
