@@ -1,7 +1,7 @@
 // Service worker: caches only this site's static files. Never touches Supabase/API/other origins,
 // so exam data, timers and the anti-cheat lock always come live from the server.
-const VER = 'exam-v1';
-const SHELL = ['./', 'index.html', 'admin.html', 'exam.html', 'styles.css', 'admin.css', 'config.js', 'admin.js', 'exam.js', 'docx-lite.js', 'pwa.js', 'manifest.webmanifest', 'offline.html', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+const VER = 'exam-v2';
+const SHELL = ['./', 'index.html', 'admin.html', 'exam.html', 'styles.css', 'admin.css', 'fonts.css', 'config.js', 'admin.js', 'exam.js', 'docx-lite.js', 'pwa.js', 'manifest.webmanifest', 'offline.html', 'vendor/supabase-rpc.js', 'vendor/supabase-full.js', 'fonts/cairo-arabic.woff2', 'fonts/cairo-latin.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VER).then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VER).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {
