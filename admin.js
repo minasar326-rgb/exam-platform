@@ -114,7 +114,8 @@ async function listView() {
           <button class="btn sm" data-edit="${e.id}">تعديل / أسئلة</button>
           <button class="btn ghost sm" data-res="${e.id}">النتائج</button>
           <button class="btn ghost sm" data-word="${e.id}">⬇ Word</button>
-          <button class="btn ghost sm" data-copy="${e.token}">نسخ رابط الطلاب</button></div></div></div>`).join('')
+          <button class="btn ghost sm" data-copy="${e.token}">نسخ رابط الطلاب</button>
+          <button class="btn danger sm" data-del="${e.id}">🗑 مسح</button></div></div></div>`).join('')
       : '<div class="card center"><div class="big-emoji">📝</div><p class="muted">لا توجد امتحانات في هذا القسم بعد. اضغط "امتحان جديد".</p></div>'}`;
   $('#trash').onclick = () => location.hash = '#/trash';
   root.querySelectorAll('[data-sec]').forEach(b => b.onclick = () => { curSection = b.dataset.sec; localStorage.setItem('exam_section', curSection); listView(); });
@@ -141,6 +142,13 @@ async function listView() {
   root.querySelectorAll('[data-res]').forEach(b => b.onclick = () => location.hash = '#/exam/' + b.dataset.res + '/results');
   root.querySelectorAll('[data-word]').forEach(b => b.onclick = () => exportWord(exams.find(x => x.id === b.dataset.word)));
   root.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => copy(link(b.dataset.copy)));
+  root.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    const e = exams.find(x => x.id === b.dataset.del);
+    if (!await ask('نقل "' + (e ? e.title : '') + '" للمهملات؟ الأسئلة والنتائج والدرجات كلها تفضل محفوظة، وتقدر ترجعه في أي وقت من صفحة المهملات.')) return;
+    const { error } = await sb.from('exams').update({ deleted_at: new Date().toISOString() }).eq('id', b.dataset.del);
+    if (error) return toast(error.message, true);
+    toast('اتنقل للمهملات ✓'); listView();
+  });
 }
 
 // ---------- trash ----------
